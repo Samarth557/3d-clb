@@ -64,8 +64,9 @@ written down before any of them ran: every remaining Koios design whose first ru
 30 minutes and 4 GB joins, and all of them are reported
 ([newdesigns_rule.txt](prototype/lazagna/hardblocks/results/seeds10/layerpass/newdesigns_rule.txt)).
 The other 5 Koios designs are larger (the two smallest of them, lstm and dla_like.small, peak at
-7.2–7.3 GiB). The split's edge is smaller on the 3 added designs (see the breakdown below). A run
-that hits VPR's default 50 router iterations is rerun with 200; runs that had already converged
+7.2–7.3 GiB); those two were then run as a separate test (below). The split's edge is smaller
+on the 3 added designs (see the breakdown below). A run that hits VPR's default 50 router
+iterations is rerun with 200; runs that had already converged
 give identical results at 200, and a run that still fails drops only that seed. Rows marked
 "7 designs" have not been rerun with the added 3.
 
@@ -108,20 +109,52 @@ Split over stacked with every layer crossing (inside the CLB and in the routing,
 scaled together. The layouts are compared with SPICE stage by stage in
 [crossing_stages_results.txt](prototype/lazagna/pnr/crossing_stages_results.txt).
 
-| In-CLB crossing | No pass, ideal | No pass, routed | Layer pass, ideal | Layer pass, routed |
-|---|---|---|---|---|
-| 339 ps, SPICE (1.0x) | 0.951, 9/10 | 0.958, 7/10 | 0.936, 10/10 | 0.945, 8/10 |
-| 549 ps, layout with timing budgets (1.62x) | 0.972, 7/10 | 0.965, 8/10 | 0.954, 7/10 | 0.945, 8/10 |
-| 549 ps, plus that layout's slower input-pin paths | 0.987, 7/10 | 0.982, 6/10 | 0.967, 7/10 | 0.965, 6/10 |
-| 760 ps, first layout (2.24x) | 0.991, 5/10 | 0.984, 6/10 | 0.963, 7/10 | 0.962, 8/10 |
-| LaZagna's default crossing ratio (2.72x) | 1.016, 3/10 | 1.009, 5/10 | 0.966, 7/10 | 0.979, 6/10 |
-| 3.0x | 1.018, 3/10 | 1.027, 3/10 | 0.986, 6/10 | 0.993, 5/10 |
+| In-CLB crossing | Routing hop / in-CLB crossing | No pass, ideal | No pass, routed | Layer pass, ideal | Layer pass, routed |
+|---|---|---|---|---|---|
+| 339 ps, SPICE (1.0x) | 1.87 | 0.951, 9/10 | 0.958, 7/10 | 0.936, 10/10 | 0.945, 8/10 |
+| 549 ps, layout with timing budgets (1.62x) | 1.39 | 0.972, 7/10 | 0.965, 8/10 | 0.954, 7/10 | 0.945, 8/10 |
+| 549 ps, plus that layout's slower input-pin paths | 1.39 | 0.987, 7/10 | 0.982, 6/10 | 0.967, 7/10 | 0.965, 6/10 |
+| 760 ps, first layout (2.24x) | 1.10 | 0.991, 5/10 | 0.984, 6/10 | 0.963, 7/10 | 0.962, 8/10 |
+| LaZagna's default crossing ratio (2.72x) | 0.95 | 1.016, 3/10 | 1.009, 5/10 | 0.966, 7/10 | 0.979, 6/10 |
+| 3.0x | 0.88 | 1.018, 3/10 | 1.027, 3/10 | 0.986, 6/10 | 0.993, 5/10 |
 
+"Routing hop / in-CLB crossing" says how much cheaper it is to cross layers inside the CLB than to
+leave it: the cheapest hop into a nearby stacked CLB (one L4 wire, the connection block and the
+crossbar: 1124 ps) over the split's crossing path (the crossbar plus the in-CLB crossing:
+601 ps at 1.0x). Above 1, crossing inside the CLB is cheaper. Without the pass the split's edge
+disappears near 1; with the pass it stays ahead below 1, where crossing inside the CLB costs more
+than leaving it, though at 3.0x only just. Against a hop that also changes layer the ratio stays
+above 1 throughout (2.09 at 1.0x, 1.19 at 3.0x;
+[hop_ratio.txt](prototype/lazagna/hardblocks/results/seeds10/crossings/hop_ratio.txt), from the
+delay sets by `hop_ratio.py`).
 Without conv_layer, the layer pass at 3.0x gives 1.000 / 1.006. The control (7 designs: the same
 rewrite, but no LUT changes layer) gives 1.006 / 1.000 of the no-pass split at 1.62x and
 0.997 / 0.999 at 2.72x, so the gain comes from the layer choices.
 Files: [crossings_table.txt](prototype/lazagna/hardblocks/results/seeds10/crossings/crossings_table.txt) (7 designs, also 1.36x to 2.0x),
 [layerpass_results.txt](prototype/lazagna/hardblocks/results/seeds10/layerpass/layerpass_results.txt) (sections A, B, C and E).
+
+### Two bigger designs (a separate test)
+
+lstm and dla_like.small (94–96k LUTs; the 10 have 7–30k) ran under a rule written down and
+published before any run
+([bigdesigns_rule.txt](prototype/lazagna/hardblocks/results/seeds10/layerpass/bigdesigns_rule.txt)):
+the same flow as the 3 added designs, 10 seeds, at the SPICE crossing and at the harshest reading
+of the layout. All 240 runs routed. They do not join the 10, and no table above changes.
+
+| Split over stacked | Ideal clocks | Routed clocks |
+|---|---|---|
+| 339 ps (SPICE), no pass | 0.977, 2/2 | 0.968, 2/2 |
+| 339 ps (SPICE), layer pass | 0.965, 2/2 | 0.972, 2/2 |
+| 549 ps + slower pin paths, no pass | 1.001, 1/2 | 1.011, 1/2 |
+| 549 ps + slower pin paths, layer pass | 0.988, 1/2 | 1.030, 1/2 |
+
+At the SPICE delay the split is 2.3–3.5% faster on both designs. At the harshest reading it is a
+tie: with 10 seeds, each of those four rows is within 1.5 standard errors of 1, and lstm is slower
+than stacked in all of them. With routed clocks the layer pass does not help these two at either
+delay (1.004 and 1.018 of the no-pass split), though on the 10 designs together it helped at every
+delay tested. File:
+[layerpass_results.txt](prototype/lazagna/hardblocks/results/seeds10/layerpass/layerpass_results.txt),
+section F; `bigdesigns_table.py` prints the table.
 
 ### Against a 2D FPGA (10 designs; 10-LUT CLBs, the fastest 2D size with these delays)
 
@@ -269,12 +302,13 @@ sweep (about 420 VPR runs) took about 1 h 20 min with 12 runs at a time on an Ap
 - **Layer pass:** the scripts in
   [`hardblocks/results/seeds10/layerpass/`](prototype/lazagna/hardblocks/results/seeds10/layerpass)
   rerun it: `run_layerpass.sh` (the 7 designs), `run_newdesigns.sh` and `run_newdesigns_e.sh` (the
-  3 added designs, every fabric), `run_failed.sh` (failed runs at 200 router iterations). Each
-  script's header says what it runs.
+  3 added designs, every fabric; with `BENCHES="lstm dla_like.small"`, the two bigger designs),
+  `run_failed.sh` (failed runs at 200 router iterations). Each script's header says what it runs.
 - **Netlists:** the 10 Koios designs are in
   [`hardblocks/koios/`](prototype/lazagna/hardblocks/koios), synthesized from VTR's Koios Verilog
   with [`synth_koios.sh`](prototype/lazagna/hardblocks/synth_koios.sh) (regenerating them needs
-  Yosys).
+  Yosys). lstm and dla_like.small are not included (26 and 38 MB); `synth_koios.sh` makes them,
+  and `BENCH` points the scripts at their folder.
 - **Delays:** the SPICE delay sets are committed
   ([`spice/delays_tt_all.json`](prototype/lazagna/spice/delays_tt_all.json)), so reruns need no
   SPICE. Re-deriving them needs Cadence Spectre and the sky130 PDK; the layout needs Innovus and a
@@ -292,6 +326,9 @@ sweep (about 420 VPR runs) took about 1 h 20 min with 12 runs at a time on an Ap
   slower at 3.0x with routed clocks. In the ablation (all 10), conv_layer is 16% faster than
   stacked and two designs (three with routed clocks) are slightly slower; without conv_layer the
   CLB-only gain is 1.9% (ideal clocks) and 1.1% (routed). Small designs gain nothing.
+- **Much bigger designs gain less.** On lstm and dla_like.small (94–96k LUTs, a separate test) the
+  split is 2.3–3.5% faster than stacked at the SPICE crossing delay but ties it at the harshest
+  reading of the layout, and the layer pass does not help them with routed clocks.
 - **These are VPR timing results** with delays from SPICE models of OpenFPGA's circuits, not
   measurements of a fabricated chip. RAM and DSP delays are estimated.
 - **The edge depends on the layer-crossing delay.** At 549 ps the split's critical path still

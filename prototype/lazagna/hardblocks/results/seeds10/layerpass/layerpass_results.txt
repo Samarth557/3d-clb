@@ -8,7 +8,7 @@ Follow-ups (2026-11-17), at the end: A the failed runs rerun with more router it
 pass at 2.24x, 2.72x (LaZagna's default) and 3.0x; C three Koios designs the pass has never seen;
 D the rewritten packing through OpenFPGA and simulation; E all 10 designs at every setting (C's 3
 added at the other crossing delays, against 2D, in the ablation and at equal tracks) and a trial of
-lstm and dla_like.small.
+lstm and dla_like.small. Follow-up (2026-11-18): F lstm and dla_like.small as a separate test.
 
 The pass (prototype/lazagna/layer_pass.py; TECHNICAL_MAP 1.2 and 2.4). After VPR packs, it moves
 FLEs between each split CLB's two layers, keeping 10 FLE slots and 40 input pins per layer (each
@@ -775,3 +775,65 @@ Reading (E)
   dla_like.small 68.8, if every setting costs what k = 1.0 split does), and memory limits the Mac to
   5-6 runs at once: about 1.5 days. C's set alone (k = 1.0 and 1.62x + pins): about 48 VPR-hours,
   8-10 hours.
+
+== F. Two bigger Koios designs, a separate test (bigdesigns_rule.txt, written and committed before
+any run; run_newdesigns.sh with BENCHES="lstm dla_like.small" POINTS="k100 k162pin" JOBS=1; CSVs:
+bigdesigns/; table: bigdesigns_table.py; pass stats: bigdesigns/layer_pass_stats.tsv)
+lstm (95,679 LUTs) and dla_like.small (93,939), the two smallest Koios designs over C's limit, run
+as C ran its 3 designs: 10 seeds; stacked, split pass-off and split pass-on; routed and ideal
+clocks; k = 1.0 (SPICE) and 1.62 + pins. As the rule says, they do not join the 10 and no
+10-design table changes. Not run (the rule): 1.62x without pins, 2.24x, 2.72x, 3.0x, 2D, the
+ablation and equal tracks; dnnweaver, clstm_like.small and gemm_layer.
+Run: 2026-11-18 01:29-16:22 on the Mac, 4 VPR runs at a time (JOBS=1), 240 runs. All 240 route
+within 50 router iterations, so nothing is rerun and every seed counts. Checked: at each point every
+split run has the same track count with the pass off and on, routed and ideal, and every stacked
+ideal run has its routed twin's.
+The "no conv" and "drop design" columns do not apply to 2 designs (no conv_layer; dropping one
+leaves one).
+== ideal clocks
+                               geomean  no conv  faster  drop design seed sd    min    max  per design (seeds used, if fewer than 10)
+k100 big: off / stacked          0.977    0.977    2/2    0.977 (2)   0.034  0.915  1.037  dla 0.967 lstm 0.987
+k100 big: on / stacked           0.965    0.965    2/2    0.965 (2)   0.045  0.905  1.028  dla 0.957 lstm 0.973
+k100 big: on / off               0.988    0.988    2/2    0.988 (2)   0.040  0.951  1.082  dla 0.990 lstm 0.986
+k162pin big: off / stacked       1.001    1.001    1/2    1.001 (2)   0.038  0.934  1.072  dla 0.963 lstm 1.040
+k162pin big: on / stacked        0.988    0.988    1/2    0.988 (2)   0.038  0.939  1.054  dla 0.963 lstm 1.014
+k162pin big: on / off            0.988    0.988    2/2    0.988 (2)   0.038  0.908  1.045  dla 1.000 lstm 0.975
+
+== routed clocks
+                               geomean  no conv  faster  drop design seed sd    min    max  per design (seeds used, if fewer than 10)
+k100 big: off / stacked          0.968    0.968    2/2    0.968 (2)   0.044  0.917  1.036  dla 0.943 lstm 0.994
+k100 big: on / stacked           0.972    0.972    2/2    0.972 (2)   0.058  0.904  1.103  dla 0.964 lstm 0.979
+k100 big: on / off               1.004    1.004    1/2    1.004 (2)   0.072  0.880  1.084  dla 1.023 lstm 0.985
+k162pin big: off / stacked       1.011    1.011    1/2    1.011 (2)   0.052  0.953  1.104  dla 0.979 lstm 1.045
+k162pin big: on / stacked        1.030    1.030    1/2    1.030 (2)   0.066  0.961  1.173  dla 0.994 lstm 1.066
+k162pin big: on / off            1.018    1.018    0/2    1.018 (2)   0.065  0.938  1.131  dla 1.016 lstm 1.020
+
+What the pass did (pass_stats.py; the same in all four sets, so the same choice at both points and
+both clocks): dla_like.small, weighted crossing cost after / before 0.533, 5.15 FLE moves per CLB,
+packer-critical (>= 0.9) crossings inside CLBs 144 -> 72, between CLBs 0 -> 0; lstm, 0.622, 5.21
+moves per CLB, 2 CLBs left as packed, inside CLBs 2923 -> 1961, between CLBs 4452 -> 2654.
+
+Reading (F)
+- Weak spots first. At 1.62x + pins the split does not beat stacked on these two: pass off 1.001
+  ideal / 1.011 routed, with the pass 0.988 / 1.030. lstm is slower than stacked in all four
+  1.62x + pins rows (1.014-1.066). With routed clocks the pass does not help at either point (on /
+  off 1.004 at k = 1.0, 1.018 at 1.62x + pins, where neither design is faster); on the 10 it helped
+  at every k (on / off 0.967-0.985 routed, E).
+- How sure: seed sd 0.034-0.072, a standard error over 10 seeds of 0.011-0.023. The k = 1.0 split
+  over stacked rows are 1.5-2.5 standard errors below 1; every 1.62x + pins row, and both routed
+  on / off rows, are within 1.5 of it. So at 1.62x + pins neither a win nor a loss is clear, and
+  that the pass hurts with routed clocks is not clear either; that it does not help is.
+- The pass's own measure drops as on the 10 (cost after / before 0.533 and 0.622; lstm's critical
+  crossings between CLBs 4452 -> 2654), but routed-clock CPD does not follow, as for
+  reduction_layer in C: on these designs the criticality-weighted crossing cost the pass minimises
+  does not predict routed-clock CPD. Why was not checked.
+- At k = 1.0 the split is faster than stacked on both designs in every row: pass off 0.977 /
+  0.968, with the pass 0.965 / 0.972 (all 10: 0.951 / 0.958 and 0.936 / 0.945, --fill). Pass off
+  they sit between the 7 (0.936 / 0.944) and C's new 3 (0.987 / 0.999). With ideal clocks the pass
+  helps at both points (on / off 0.988 and 0.988).
+- dla_like.small is faster than stacked in all 8 split-over-stacked rows (0.943-0.994); lstm in 4
+  of 8, all at k = 1.0.
+- What F says about the claims: the split's edge over stacked holds on these much bigger designs
+  at the SPICE crossing delay (2.3-3.5%) and is gone at the harshest reading of the layout, and the
+  layer pass, which helped all 10 designs at every crossing delay, does not help these two with
+  routed clocks. The 10-design results stand as they are; quote them with this.
