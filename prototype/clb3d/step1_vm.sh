@@ -97,12 +97,22 @@ check() {
   mkdir -p $T/clb3d
   rm -f $S/arch_files/clb3d_*.xml   # LaZagna caches sized archs by file name
   for a in $ARCHS; do
-    if [ "$a" = sb66 ]; then cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
-    else python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING; fi
-    run ${a}_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a.xml"
+    if [ "$a" = sb66 ]; then
+      cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
+      run sb66_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_sb66.xml"
+    else
+      # 549 ps keeps the old names; any other crossing delay gets its own files and log folder.
+      sfx=""; [ "$XING" != 549 ] && sfx="_x$XING"
+      python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --suffix "$sfx"
+      run ${a}_${DESIGN}_cw$CW$sfx "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml"
+    fi
   done
   echo; echo "===== RESULTS (paste this) ====="
-  python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($XING/1000)") $(ls -d $W/logs/*_${DESIGN}_cw$CW)
+  python3 $W/clb3d_report.py
+  for d in $(ls -d $W/logs/*_${DESIGN}_cw$CW $W/logs/*_${DESIGN}_cw${CW}_x* 2>/dev/null); do
+    x=549; case $d in *_x*) x=${d##*_x};; esac
+    python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($x/1000)") $d | tail -1
+  done
   grep -h "Netlist clb blocks\|Device Utilization" $W/logs/*_${DESIGN}_cw$CW/openfpgashell.log 2>/dev/null | head -4
 }
 
