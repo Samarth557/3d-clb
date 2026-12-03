@@ -9,12 +9,13 @@
 #         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
 #         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
 # Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 split v1 v2 v3a v3b v3c)
+#         BUNDLES="4"  bundle widths for v* archs, e.g. BUNDLES="0 2 6 10"
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/clb3d/prototype
-DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}
+DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}
 mkdir -p $W/logs
 
 fetch() {
@@ -101,16 +102,19 @@ check() {
       cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
       run sb66_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_sb66.xml"
     else
-      # 549 ps keeps the old names; any other crossing delay gets its own files and log folder.
-      sfx=""; [ "$XING" != 549 ] && sfx="_x$XING"
-      python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --suffix "$sfx"
-      run ${a}_${DESIGN}_cw$CW$sfx "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml"
+      # Defaults (549 ps, 4-wire bundle) keep the old names; other values get their own files and logs.
+      bl=$BUNDLES; [ "$a" = split ] && bl=4
+      for b in $bl; do
+        sfx=""; [ "$XING" != 549 ] && sfx="_x$XING"; [ "$b" != 4 ] && sfx="${sfx}_b$b"
+        python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --bundle $b --suffix "$sfx"
+        run ${a}_${DESIGN}_cw$CW$sfx "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml"
+      done
     fi
   done
   echo; echo "===== RESULTS (paste this) ====="
   python3 $W/clb3d_report.py
-  for d in $(ls -d $W/logs/*_${DESIGN}_cw$CW $W/logs/*_${DESIGN}_cw${CW}_x* 2>/dev/null); do
-    x=549; case $d in *_x*) x=${d##*_x};; esac
+  for d in $(ls -d $W/logs/*_${DESIGN}_cw$CW $W/logs/*_${DESIGN}_cw${CW}_[xb]* 2>/dev/null); do
+    x=549; case $d in *_x*) x=${d##*_x}; x=${x%%_*};; esac
     python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($x/1000)") $d | tail -1
   done
   grep -h "Netlist clb blocks\|Device Utilization" $W/logs/*_${DESIGN}_cw$CW/openfpgashell.log 2>/dev/null | head -4

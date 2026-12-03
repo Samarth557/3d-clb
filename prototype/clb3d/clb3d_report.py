@@ -11,6 +11,9 @@ Crossings on Path 1 (the critical path):
            (only an in-CLB layer crossing adds that much; normal crossbar steps are < 0.11 ns)
 Whole design:
   clb_edges  used in-CLB connections that pay the crossing delay (internal_layers.tsv), all nets
+  CLBs, LUT/CLB  clusters and LUTs per cluster (packing density)
+  sat%       V-variants only: share of (cluster, direction) bundles with every wire used.
+             Bundle width B comes from the run name (_b<N>), else 4.
 
 Usage: clb3d_report.py [--clb-xing-ns 0.549] RUN_DIR [RUN_DIR ...]
 """
@@ -54,7 +57,8 @@ def main():
     xing = 0.549
     if args[:1] == ["--clb-xing-ns"]:
         xing, args = float(args[1]), args[2:]
-    print(f"{'run':40s} {'routed':>6s} {'CP_ns':>7s} {'WL':>9s} {'route_x':>7s} {'clb_x':>5s} {'clb_edges':>9s}")
+    print(f"{'run':40s} {'routed':>6s} {'CP_ns':>7s} {'WL':>9s} {'route_x':>7s} {'clb_x':>5s} {'clb_edges':>9s}"
+          f" {'CLBs':>6s} {'LUT/CLB':>7s} {'sat%':>5s}")
     for d in map(Path, args):
         logs = [f for n in ("vpr_stdout.log", "openfpgashell.log", "vpr.out") for f in sorted(d.rglob(n))]
         if not logs:
@@ -71,8 +75,23 @@ def main():
         # it places on layer 0 by default; those carry no crossing delay).
         edges = sum(1 for l in open(tsv) if l.startswith("edge\t")
                     and float(l.split("\t")[7]) >= xing * 1e-9 / 2) if tsv else "-"
+        clbs = re.findall(r"Netlist clb blocks:\s*(\d+)", txt)
+        luts = re.findall(r"^\s*lut6\s*:\s*(\d+)", txt, re.M)
+        density = f"{int(luts[-1]) / int(clbs[-1]):.1f}" if clbs and luts and int(clbs[-1]) else "-"
+        sat = "-"
+        if tsv and re.match(r"v\d", d.name):
+            m = re.search(r"_b(\d+)", d.name)
+            width = int(m.group(1)) if m else 4
+            used = {}
+            for l in open(tsv):
+                f = l.rstrip("\n").split("\t")
+                if f[0] == "edge" and float(f[7]) >= xing * 1e-9 / 2:
+                    used.setdefault((f[1], f[5], f[6]), set()).add(f[4])
+            nclb = int(clbs[-1]) if clbs else 0
+            if width and nclb:
+                sat = f"{100 * sum(len(v) >= width for v in used.values()) / (2 * nclb):.1f}"
         print(f"{d.name:40s} {routed:>6s} {cp[-1] if cp else '-':>7s} {wl[-1] if wl else '-':>9s} "
-              f"{rx:>7} {cx:>5} {edges:>9}")
+              f"{rx:>7} {cx:>5} {edges:>9} {clbs[-1] if clbs else '-':>6} {density:>7} {sat:>5}")
 
 
 if __name__ == "__main__":

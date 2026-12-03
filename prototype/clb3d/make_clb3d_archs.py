@@ -169,25 +169,29 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express):
     """Two child 'half' pb_types (one per layer), each with its own crossbar, joined by a bundle."""
     n = N_HALF
     pin_ps, fb_ps = xbar_delays(IN_HALF + n + bundle)
+    f = f"fle[{n - 1}:0]"
+    if bundle:
+        b_ports = (f'\n        <input name="BI" num_pins="{bundle}"/>', f'\n        <output name="BO" num_pins="{bundle}"/>')
+        b_in = " half.BI"
+        b_delay = f'\n            <delay_constant max="{fb_ps:.4g}e-12" in_port="half.BI" out_port="{f}.in"/>'
+        b_sel = (f'\n          <complete name="bundle_sel" input="{f}.out" output="half.BO">'
+                 f'\n            <delay_constant max="{bundle_mux_ps}e-12" in_port="{f}.out" out_port="half.BO"/>'
+                 '\n          </complete>')
+    else:  # no bundle: two independent halves sharing one site (control case)
+        b_ports, b_in, b_delay, b_sel = ("", ""), "", "", ""
     half = f'''<pb_type name="half" num_pb="2" instance_layer_offsets="0 1">
-        <input name="I" num_pins="{IN_HALF}"/>
-        <input name="BI" num_pins="{bundle}"/>
-        <output name="O" num_pins="{n}"/>
-        <output name="BO" num_pins="{bundle}"/>
+        <input name="I" num_pins="{IN_HALF}"/>{b_ports[0]}
+        <output name="O" num_pins="{n}"/>{b_ports[1]}
         <clock name="clk" num_pins="1"/>
         {fle_block(template, n)}
         <interconnect>
-          <complete name="crossbar" input="half.I half.BI fle[{n - 1}:0].out" output="fle[{n - 1}:0].in">
-            <delay_constant max="{pin_ps:.4g}e-12" in_port="half.I" out_port="fle[{n - 1}:0].in"/>
-            <delay_constant max="{fb_ps:.4g}e-12" in_port="half.BI" out_port="fle[{n - 1}:0].in"/>
-            <delay_constant max="{fb_ps:.4g}e-12" in_port="fle[{n - 1}:0].out" out_port="fle[{n - 1}:0].in"/>
+          <complete name="crossbar" input="half.I{b_in} {f}.out" output="{f}.in">
+            <delay_constant max="{pin_ps:.4g}e-12" in_port="half.I" out_port="{f}.in"/>{b_delay}
+            <delay_constant max="{fb_ps:.4g}e-12" in_port="{f}.out" out_port="{f}.in"/>
+          </complete>{b_sel}
+          <complete name="clks" input="half.clk" output="{f}.clk">
           </complete>
-          <complete name="bundle_sel" input="fle[{n - 1}:0].out" output="half.BO">
-            <delay_constant max="{bundle_mux_ps}e-12" in_port="fle[{n - 1}:0].out" out_port="half.BO"/>
-          </complete>
-          <complete name="clks" input="half.clk" output="fle[{n - 1}:0].clk">
-          </complete>
-          <direct name="outs" input="fle[{n - 1}:0].out" output="half.O"/>
+          <direct name="outs" input="{f}.out" output="half.O"/>
         </interconnect>
       </pb_type>'''
     x = f"{xing}e-12"
@@ -199,6 +203,8 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express):
           f'<direct name="bundle_up" input="half[0].BO" output="half[1].BI" layer_crossing_delay="{x}"/>',
           f'<direct name="bundle_down" input="half[1].BO" output="half[0].BI" layer_crossing_delay="{x}"/>',
           '<complete name="clks" input="clb.clk" output="half[1:0].clk">\n        </complete>']
+    if bundle == 0:
+        ic = [l for l in ic if "bundle" not in l]
     if out_mode == "mux":
         for k in range(n):
             ic.append(f'<mux name="om0_{k}" input="half[0].O[{k}] half[1].O[{k}]" output="clb.O[{k}]" layer_crossing_delay="{x}"/>')
