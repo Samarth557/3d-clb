@@ -10,7 +10,7 @@ Crossings on Path 1 (the critical path):
   clb_x    in-CLB crossings: "intra 'clb' routing" steps slower than --clb-xing-ns / 2
            (only an in-CLB layer crossing adds that much; normal crossbar steps are < 0.11 ns)
 Whole design:
-  clb_edges  used in-CLB connections that change layer (internal_layers.tsv), all nets
+  clb_edges  used in-CLB connections that pay the crossing delay (internal_layers.tsv), all nets
 
 Usage: clb3d_report.py [--clb-xing-ns 0.549] RUN_DIR [RUN_DIR ...]
 """
@@ -67,7 +67,10 @@ def main():
         rpt = next(iter(sorted(d.rglob("report_timing.setup.rpt"))), None)
         rx, cx = crossings(rpt, xing) if rpt and routed == "yes" else ("-", "-")
         tsv = next(iter(sorted(d.rglob("internal_layers.tsv"))), None)
-        edges = sum(1 for l in open(tsv) if l.startswith("edge\t")) if tsv else "-"
+        # Only edges that pay the crossing delay (VPR's report also lists root-pin edges that
+        # it places on layer 0 by default; those carry no crossing delay).
+        edges = sum(1 for l in open(tsv) if l.startswith("edge\t")
+                    and float(l.split("\t")[7]) >= xing * 1e-9 / 2) if tsv else "-"
         print(f"{d.name:40s} {routed:>6s} {cp[-1] if cp else '-':>7s} {wl[-1] if wl else '-':>9s} "
               f"{rx:>7} {cx:>5} {edges:>9}")
 

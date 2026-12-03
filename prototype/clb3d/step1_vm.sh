@@ -7,13 +7,14 @@
 #
 # Usage:  bash step1_vm.sh setup    # once: copy LaZagna, patch, build (~1 h)
 #         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
-# Env:    DESIGN=spmv  CW=300  XING=549
+#         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
+# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 split v1 v2 v3a v3b v3c)
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/clb3d/prototype
-DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}
+DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}
 mkdir -p $W/logs
 
 fetch() {
@@ -94,13 +95,14 @@ check() {
   rm -rf $S/benchmarks/ITD_quick && mkdir -p $S/benchmarks/ITD_quick && cp "$f" $S/benchmarks/ITD_quick/
   T=$S/arch_files/templates/dsp_bram
   mkdir -p $T/clb3d
-  cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
-  python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only split --xing-ps $XING
   rm -f $S/arch_files/clb3d_*.xml   # LaZagna caches sized archs by file name
-  run sb66_${DESIGN}_cw$CW  "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_sb66.xml"
-  run split_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_split.xml"
+  for a in $ARCHS; do
+    if [ "$a" = sb66 ]; then cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
+    else python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING; fi
+    run ${a}_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a.xml"
+  done
   echo; echo "===== RESULTS (paste this) ====="
-  python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($XING/1000)") $W/logs/sb66_${DESIGN}_cw$CW $W/logs/split_${DESIGN}_cw$CW
+  python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($XING/1000)") $(ls -d $W/logs/*_${DESIGN}_cw$CW)
   grep -h "Netlist clb blocks\|Device Utilization" $W/logs/*_${DESIGN}_cw$CW/openfpgashell.log 2>/dev/null | head -4
 }
 

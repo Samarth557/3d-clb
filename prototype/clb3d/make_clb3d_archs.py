@@ -191,8 +191,11 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express):
         </interconnect>
       </pb_type>'''
     x = f"{xing}e-12"
-    ic = [f'<direct name="in0" input="clb.I0" output="half[0].I"/>',
-          f'<direct name="in1" input="clb.I1" output="half[1].I"/>',
+    # Inputs enter each half through a zero-delay full crossbar, not a direct. The pins are
+    # logically equivalent anyway; a direct breaks VPR's post-route pin fix-up, which needs a
+    # swapped root pin to still reach the old sink (it asserts on direct -> crossbar chains).
+    ic = ['<complete name="in0" input="clb.I0" output="half[0].I">\n        </complete>',
+          '<complete name="in1" input="clb.I1" output="half[1].I">\n        </complete>',
           f'<direct name="bundle_up" input="half[0].BO" output="half[1].BI" layer_crossing_delay="{x}"/>',
           f'<direct name="bundle_down" input="half[1].BO" output="half[0].BI" layer_crossing_delay="{x}"/>',
           '<complete name="clks" input="clb.clk" output="half[1:0].clk">\n        </complete>']
