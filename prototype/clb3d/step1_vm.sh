@@ -1,0 +1,111 @@
+#!/bin/bash
+# clb3d step 1 on the VM: build Ryu's VPR in a SEPARATE copy of LaZagna, then run one
+# ITD_quick design (spmv) at CW300 on 3D SB 66% for two archs on that same VPR:
+#   sb66   stock LaZagna 3D SB template (unchanged)
+#   split  Ryu's split CLB (make_clb3d_archs.py --only split)
+# ~/LaZagna (our Stage 2 build) is only read, never changed.
+#
+# Usage:  bash step1_vm.sh setup    # once: copy LaZagna, patch, build (~1 h)
+#         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
+# Env:    DESIGN=spmv  CW=300  XING=549
+set -e
+SRC=~/LaZagna
+S=~/LaZagna_split
+W=~/clb3d
+RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/clb3d/prototype
+DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}
+mkdir -p $W/logs
+
+fetch() {
+  cd $W
+  for f in clb3d/make_clb3d_archs.py clb3d/clb3d_report.py clb3d/vtr-split.patch lazagna/openfpga-lazagna.patch; do
+    curl -fsSL "$RAW/$f" -o "$(basename $f)" || { echo "STOP: could not download $f"; exit 1; }
+  done
+  echo "downloaded scripts and patches to $W"
+}
+
+setup() {
+  free=$(df -BG --output=avail ~ | tail -1 | tr -dc 0-9)
+  [ "$free" -ge 15 ] || { echo "STOP: only ${free} GB free, need 15. Clear base_rrg/ rrg_3d/ tasks_run/ first."; exit 1; }
+  fetch
+  echo "== copying LaZagna (no caches, no build, no benchmarks) to $S"
+  rsync -a --delete --exclude=/base_rrg --exclude=/rrg_3d --exclude=/3d_rrg --exclude=/tasks_run \
+        --exclude=/results --exclude=/OpenFPGA/build --exclude=/benchmarks "$SRC/" "$S/"
+  mkdir -p $S/benchmarks/ITD_quick
+  ln -sfn $SRC/benchmarks/and2 $S/benchmarks/and2
+  V=$S/OpenFPGA/vtr-verilog-to-routing
+  case "$(git -C $V rev-parse HEAD)" in 5abd3aca*) ;; *) echo "STOP: VTR in the copy is not 5abd3acaa"; exit 1;; esac
+  case "$(git -C $S/OpenFPGA rev-parse HEAD)" in 9f473f97*) ;; *) echo "STOP: OpenFPGA in the copy is not 9f473f97"; exit 1;; esac
+  echo "== resetting VTR in the COPY to clean 5abd3acaa, then applying Ryu's VTR changes"
+  git -C $V checkout -q -- . && git -C $V clean -fdq -- libs vpr utils
+  git -C $V apply --check $W/vtr-split.patch && git -C $V apply $W/vtr-split.patch
+  echo "== OpenFPGA in the copy: local edits before patching (should be empty):"
+  git -C $S/OpenFPGA diff --stat -- openfpga | tail -3
+  git -C $S/OpenFPGA checkout -q -- openfpga
+  git -C $S/OpenFPGA apply --check $W/openfpga-lazagna.patch && git -C $S/OpenFPGA apply $W/openfpga-lazagna.patch
+  echo "== VPR-only flow in the copy: stop OpenFPGA right after VPR"
+  python3 - $S/task/config_templates/bitstream_script_template.openfpga <<'EOF'
+import sys
+p = sys.argv[1]; lines = open(p).read().split("\n")
+i = next(k for k, l in enumerate(lines) if l.startswith("vpr "))
+if lines[i + 1].strip() != "exit":
+    lines.insert(i + 1, "exit")
+open(p, "w").write("\n".join(lines))
+print("line after vpr:", lines[i + 1])
+EOF
+  echo "== building OpenFPGA + VPR in the copy (yosys reused from $SRC) $(date)"
+  cd $S/OpenFPGA
+  make prebuild CMAKE_FLAGS="-DOPENFPGA_WITH_SWIG=OFF -DOPENFPGA_WITH_YOSYS=OFF -DOPENFPGA_WITH_YOSYS_PLUGIN=OFF -DOPENFPGA_WITH_TEST=OFF" > $W/logs/build.log 2>&1
+  nice -n 10 make -C build -j4 >> $W/logs/build.log 2>&1 || { echo "STOP: build failed, last lines:"; tail -30 $W/logs/build.log; exit 1; }
+  ln -sfn $SRC/OpenFPGA/build/yosys $S/OpenFPGA/build/yosys
+  ls -la build/openfpga/openfpga build/vtr-verilog-to-routing/vpr/vpr build/yosys/bin/yosys
+  echo "== setup done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
+}
+
+run() {  # name arch_file
+  name=$1; arch=$2
+  cd $S
+  {
+    printf 'experiment_name: "%s"\n' "$name"
+    printf 'grid: {width_3d: 100, height_3d: 100, width_2d: 144, height_2d: 144, channel_width: %s}\n' "$CW"
+    printf 'architectures:\n  - type: 3d_sb\n    arch_file: "%s"\n' "$arch"
+    printf 'benchmarks:\n  directory: "{lazagna_root}/benchmarks/ITD_quick"\n  is_verilog: true\n'
+    printf 'seeds:\n  mode: fixed\n  value: 1\n'
+    printf 'switch_block_3d:\n  connectivity: [0.66]\n  connection_type: ["subset"]\n  switch_name: "3D_SB_switch"\n'
+    printf '  segment_name: "3D_SB_connection"\n  input_pattern: []\n  output_pattern: []\n  location_pattern: ["repeated_interval"]\n  grid_csv_path: ""\n'
+    printf 'advanced:\n  additional_vpr_options: "--timing_report_detail detailed --timing_report_npaths 1"\n'
+  } > setup_files/clb3d_$name.yaml
+  echo "=== $name start $(date)"
+  timeout 6h python3 lazagna/main.py -f setup_files/clb3d_$name.yaml > $W/logs/$name.lazagna.log 2>&1 || echo "(LaZagna exited non-zero, see $W/logs/$name.lazagna.log)"
+  rm -rf $W/logs/$name && mkdir -p $W/logs/$name
+  for f in $(find tasks_run -path "*$name*" \( -name openfpgashell.log -o -name vpr_stdout.log -o -name "report_timing.setup.rpt" -o -name internal_layers.tsv -o -name "*.route" \)); do
+    cp "$f" $W/logs/$name/
+  done
+  find results -path "*$name*" -name "*results*.csv" -exec cp {} $W/logs/$name/ \;
+  rm -rf base_rrg/* rrg_3d/* 3d_rrg/* tasks_run/*$name*
+  echo "=== $name done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
+}
+
+check() {
+  [ -x $S/OpenFPGA/build/openfpga/openfpga ] || { echo "STOP: run 'bash step1_vm.sh setup' first"; exit 1; }
+  fetch
+  f=$(find -L $SRC/benchmarks/ITD_quick -name "$DESIGN.v" | head -1)
+  [ -n "$f" ] || { echo "STOP: $DESIGN.v not found under $SRC/benchmarks/ITD_quick"; exit 1; }
+  rm -rf $S/benchmarks/ITD_quick && mkdir -p $S/benchmarks/ITD_quick && cp "$f" $S/benchmarks/ITD_quick/
+  T=$S/arch_files/templates/dsp_bram
+  mkdir -p $T/clb3d
+  cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
+  python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only split --xing-ps $XING
+  rm -f $S/arch_files/clb3d_*.xml   # LaZagna caches sized archs by file name
+  run sb66_${DESIGN}_cw$CW  "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_sb66.xml"
+  run split_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_split.xml"
+  echo; echo "===== RESULTS (paste this) ====="
+  python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($XING/1000)") $W/logs/sb66_${DESIGN}_cw$CW $W/logs/split_${DESIGN}_cw$CW
+  grep -h "Netlist clb blocks\|Device Utilization" $W/logs/*_${DESIGN}_cw$CW/openfpgashell.log 2>/dev/null | head -4
+}
+
+case "$1" in
+  setup) setup ;;
+  check) check ;;
+  *) echo "usage: bash step1_vm.sh setup|check"; exit 1 ;;
+esac

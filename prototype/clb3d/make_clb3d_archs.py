@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Build the clb3d step-1 architectures from LaZagna's stock 3D SB template.
+
+Every arch here is the stock template (arch_files/templates/dsp_bram/vtr_arch_dsp_bram.xml)
+with changes ONLY in <layout>, <models>, <tiles> and <complexblocklist> (golden rule).
+<device>, <switchlist>, <segmentlist> and <directlist> are checked byte-for-byte against
+the template, and the script stops if any of them differ.
+
+Archs (one file each, written to OUT_DIR):
+  split  Ryu Tran's split CLB, as in his "split CLB on stacked's routing" ablation
+         (--n3d 20 --local-inputs): 20 FLEs, 10 per layer. Each layer's crossbar takes that
+         layer's 40 input pins and all 20 FLE outputs; feedback from the other layer pays the
+         crossing delay. All pins sit on their own layer and also reach the other layer
+         (layer_offset="1").
+  v1     Split crossbar + feedback bundle. Each layer is a child pb_type "half" (10 FLEs) with
+         its own crossbar over its own 40 pins + its own 10 FLE outputs + B bundle wires from
+         the other half. Each half picks B of its FLE outputs (B:10 mux) to send up/down.
+         Only the bundle wires cross layers inside the CLB. Pins as in split.
+  v2     v1, with input pins on their own layer only (no layer_offset). Outputs still reach both.
+  v3a    v2, with output pins on their own layer only too. Layers meet only in the 3D switch
+         blocks and the bundle.
+  v3b    v3a + a 2:1 output mux per pin: pin O[k] (layer 0) takes FLE k of either half, and so
+         does O[10+k] (layer 1). Any FLE can leave on either layer; the far leg pays a crossing.
+  v3c    v3a + X express outputs per half: pins on the OTHER layer, each fed by a 10:1 mux over
+         all of this half's FLEs (pays a crossing).
+
+Delays: template LUT/FF/crossbar delays. Crossbars wider than the stock 50 inputs are slowed
+with Ryu's measured scale for the 60-input split crossbar (1.043 pins / 1.023 feedback),
+interpolated linearly in the number of crossbar inputs. In-CLB crossing = --xing-ps
+(default 549 ps, his laid-out number; his SPICE number is 339 ps). Bundle select mux =
+--bundle-mux-ps (default 30 ps, an assumption). Needs the split-3d-clb VPR patch
+(layer_span, pin_layer, instance_layer_offsets, layer_crossing_delay).
+
+Usage: python3 make_clb3d_archs.py TEMPLATE.xml OUT_DIR [--xing-ps 549] [--bundle 4]
+           [--express 2] [--bundle-mux-ps 30] [--only split,v1,...]
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+N_HALF = 10            # FLEs per layer
+IN_HALF = 40           # input pins per layer
+STOCK_XBAR_IN = 50     # stock crossbar: 40 pins + 10 feedback
+XBAR_PIN_PS, XBAR_FB_PS = 95.0, 75.0      # template crossbar delays
+TILE_AREA_10 = 53894                      # template clb tile area (10 FLEs)
+SIDES = ("left", "top", "right", "bottom")
+FROZEN = ("device", "switchlist", "segmentlist", "directlist")
+ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c")
+
+
+def xbar_delays(n_inputs):
+    """Crossbar pin/feedback delays (ps), scaled with crossbar width (Ryu's 60-input scale)."""
+    k = (n_inputs - STOCK_XBAR_IN) / 10.0
+    return XBAR_PIN_PS * (1 + 0.043 * k), XBAR_FB_PS * (1 + 0.023 * k)
+
+
+def section(xml, tag):
+    m = re.search(rf"<{tag}\b.*?</{tag}>", xml, re.S)
+    return m.group(0) if m else ""
+
+
+def element(xml, start_pattern, tag="pb_type"):
+    """The full text of the first element matching start_pattern, nested tags included."""
+    m = re.search(start_pattern, xml)
+    if not m:
+        sys.exit(f"ERROR: not found: {start_pattern}")
+    depth, i = 0, m.start()
+    tok = re.compile(rf"<{tag}\b[^>]*?(/?)>|</{tag}>")
+    for t in tok.finditer(xml, m.start()):
+        if t.group(0).startswith("</"):
+            depth -= 1
+        elif t.group(1) != "/":
+            depth += 1
+        if depth == 0:
+            return xml[i:t.end()]
+    sys.exit("ERROR: unbalanced " + tag)
+
+
+def runs(low, high):
+    """Split pins low..high-1 into four runs, one per side, longer runs first."""
+    size, extra = divmod(high - low, 4)
+    out = []
+    for s in range(4):
+        n = size + (s < extra)
+        out.append((low, low + n - 1) if n else None)
+        low += n
+    return out
+
+
+def pinlocations(in_reach, out_reach, express=0, mux_outputs=False):
+    """Tile pin locations. Layer L holds inputs I<L>[0:39] and outputs O[10L:10L+9].
+    Express outputs X: the first `express` belong to half 0 and sit on layer 1, the rest on 0."""
+    lines = ['<pinlocations pattern="custom">']
+    for layer in (0, 1):
+        ins = runs(0, IN_HALF)
+        outs = runs(layer * N_HALF, (layer + 1) * N_HALF)
+        xs = runs((1 - layer) * express, (2 - layer) * express) if express else [None] * 4
+        for s, side in enumerate(SIDES):
+            ipins = [f"clb.I{layer}[{ins[s][0]}:{ins[s][1]}]"] if ins[s] else []
+            opins = [f"clb.O[{outs[s][0]}:{outs[s][1]}]"] if outs[s] else []
+            opins += [f"clb.X[{xs[s][0]}:{xs[s][1]}]"] if xs[s] else []
+            if layer == 0 and s == 0:
+                ipins = ["clb.clk"] + ipins
+            # VPR allows one <loc> per side/pin_layer/layer_offset, so merge groups with the same reach.
+            groups = [(ipins + opins, in_reach)] if in_reach == out_reach else [(ipins, in_reach), (opins, out_reach)]
+            for pins, reach in groups:
+                if pins:
+                    r = ' layer_offset="1"' if reach else ""
+                    lines.append(f'          <loc side="{side}" pin_layer="{layer}"{r}>{" ".join(pins)}</loc>')
+    lines.append("        </pinlocations>")
+    return "\n".join(lines)
+
+
+def clb_tile(in_reach, out_reach, express=0):
+    xports = f'\n        <output name="X" num_pins="{2 * express}" equivalent="none"/>' if express else ""
+    return f'''<tile name="clb" layer_span="2" area="{2 * TILE_AREA_10}">
+      <sub_tile name="clb">
+        <equivalent_sites>
+          <site pb_type="clb"/>
+        </equivalent_sites>
+        <input name="I0" num_pins="{IN_HALF}" equivalent="full"/>
+        <input name="I1" num_pins="{IN_HALF}" equivalent="full"/>
+        <output name="O" num_pins="{2 * N_HALF}" equivalent="none"/>{xports}
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10"/>
+        {pinlocations(in_reach, out_reach, express)}
+      </sub_tile>
+    </tile>'''
+
+
+def fle_block(template, num_pb, offsets=None):
+    fle = element(template, r'<pb_type name="fle" num_pb="10">')
+    attr = f' instance_layer_offsets="{offsets}"' if offsets else ""
+    return fle.replace('<pb_type name="fle" num_pb="10">', f'<pb_type name="fle" num_pb="{num_pb}"{attr}>', 1)
+
+
+def clb_split(template, xing):
+    """Ryu's split CLB with local inputs (one crossbar per layer, full cross-layer feedback)."""
+    n = 2 * N_HALF
+    pin_ps, fb_ps = xbar_delays(IN_HALF + n)
+    offsets = " ".join(["0"] * N_HALF + ["1"] * N_HALF)
+    every = f"fle[{n - 1}:0].out"
+    xbars = []
+    for L in (0, 1):
+        sinks = f"fle[{(L + 1) * N_HALF - 1}:{L * N_HALF}].in"
+        xbars.append(f'''<complete name="crossbar{L}" input="clb.I{L} {every}" output="{sinks}" layer_crossing_delay="{xing}e-12">
+          <delay_constant max="{pin_ps:.4g}e-12" in_port="clb.I{L}" out_port="{sinks}"/>
+          <delay_constant max="{fb_ps:.4g}e-12" in_port="{every}" out_port="{sinks}"/>
+        </complete>''')
+    return f'''<pb_type name="clb">
+      <input name="I0" num_pins="{IN_HALF}" equivalent="full"/>
+      <input name="I1" num_pins="{IN_HALF}" equivalent="full"/>
+      <output name="O" num_pins="{n}" equivalent="none"/>
+      <clock name="clk" num_pins="1"/>
+      <!-- clb3d split: Ryu Tran's split CLB (20 FLEs, 10 per layer, local inputs) -->
+      {fle_block(template, n, offsets)}
+      <interconnect>
+        {xbars[0]}
+        {xbars[1]}
+        <complete name="clks" input="clb.clk" output="fle[{n - 1}:0].clk">
+        </complete>
+        <direct name="clbouts1" input="{every}" output="clb.O"/>
+      </interconnect>
+    </pb_type>'''
+
+
+def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express):
+    """Two child 'half' pb_types (one per layer), each with its own crossbar, joined by a bundle."""
+    n = N_HALF
+    pin_ps, fb_ps = xbar_delays(IN_HALF + n + bundle)
+    half = f'''<pb_type name="half" num_pb="2" instance_layer_offsets="0 1">
+        <input name="I" num_pins="{IN_HALF}"/>
+        <input name="BI" num_pins="{bundle}"/>
+        <output name="O" num_pins="{n}"/>
+        <output name="BO" num_pins="{bundle}"/>
+        <clock name="clk" num_pins="1"/>
+        {fle_block(template, n)}
+        <interconnect>
+          <complete name="crossbar" input="half.I half.BI fle[{n - 1}:0].out" output="fle[{n - 1}:0].in">
+            <delay_constant max="{pin_ps:.4g}e-12" in_port="half.I" out_port="fle[{n - 1}:0].in"/>
+            <delay_constant max="{fb_ps:.4g}e-12" in_port="half.BI" out_port="fle[{n - 1}:0].in"/>
+            <delay_constant max="{fb_ps:.4g}e-12" in_port="fle[{n - 1}:0].out" out_port="fle[{n - 1}:0].in"/>
+          </complete>
+          <complete name="bundle_sel" input="fle[{n - 1}:0].out" output="half.BO">
+            <delay_constant max="{bundle_mux_ps}e-12" in_port="fle[{n - 1}:0].out" out_port="half.BO"/>
+          </complete>
+          <complete name="clks" input="half.clk" output="fle[{n - 1}:0].clk">
+          </complete>
+          <direct name="outs" input="fle[{n - 1}:0].out" output="half.O"/>
+        </interconnect>
+      </pb_type>'''
+    x = f"{xing}e-12"
+    ic = [f'<direct name="in0" input="clb.I0" output="half[0].I"/>',
+          f'<direct name="in1" input="clb.I1" output="half[1].I"/>',
+          f'<direct name="bundle_up" input="half[0].BO" output="half[1].BI" layer_crossing_delay="{x}"/>',
+          f'<direct name="bundle_down" input="half[1].BO" output="half[0].BI" layer_crossing_delay="{x}"/>',
+          '<complete name="clks" input="clb.clk" output="half[1:0].clk">\n        </complete>']
+    if out_mode == "mux":
+        for k in range(n):
+            ic.append(f'<mux name="om0_{k}" input="half[0].O[{k}] half[1].O[{k}]" output="clb.O[{k}]" layer_crossing_delay="{x}"/>')
+            ic.append(f'<mux name="om1_{k}" input="half[1].O[{k}] half[0].O[{k}]" output="clb.O[{n + k}]" layer_crossing_delay="{x}"/>')
+    else:
+        ic.append(f'<direct name="outs0" input="half[0].O" output="clb.O[{n - 1}:0]"/>')
+        ic.append(f'<direct name="outs1" input="half[1].O" output="clb.O[{2 * n - 1}:{n}]"/>')
+    xport = ""
+    if express:
+        xport = f'\n      <output name="X" num_pins="{2 * express}" equivalent="none"/>'
+        # X[0:e-1] sit on layer 1 and carry half 0's FLEs; X[e:2e-1] sit on layer 0 for half 1.
+        ic.append(f'<complete name="express0" input="half[0].O" output="clb.X[{express - 1}:0]" layer_crossing_delay="{x}"/>')
+        ic.append(f'<complete name="express1" input="half[1].O" output="clb.X[{2 * express - 1}:{express}]" layer_crossing_delay="{x}"/>')
+    body = "\n        ".join(ic)
+    return f'''<pb_type name="clb">
+      <input name="I0" num_pins="{IN_HALF}" equivalent="full"/>
+      <input name="I1" num_pins="{IN_HALF}" equivalent="full"/>
+      <output name="O" num_pins="{2 * n}" equivalent="none"/>{xport}
+      <clock name="clk" num_pins="1"/>
+      <!-- clb3d: split crossbar per layer + {bundle}-wire feedback bundle each way, outputs={out_mode}, express={express} -->
+      {half}
+      <interconnect>
+        {body}
+      </interconnect>
+    </pb_type>'''
+
+
+def split_layout(xml):
+    """Layer 1 keeps the template's IO ring and hard-block columns; the CLB cells there are
+    the upper half of the layer-0 CLBs (layer_span=2), so layer 1's fill becomes EMPTY."""
+    l1 = re.search(r'<layer die="1">.*?</layer>', xml, re.S).group(0)
+    new, n = re.subn(r'<fill type="clb" priority="10"/>', '<fill type="EMPTY" priority="10"/>', l1)
+    if n != 1:
+        sys.exit("ERROR: layer 1 fill not found")
+    return xml.replace(l1, new)
+
+
+def build(template, name, a):
+    xml = template
+    tile = element(xml, r'<tile name="clb"', "tile")
+    pb = element(xml, r'<pb_type name="clb">')
+    if name == "split":
+        new_tile, new_pb = clb_tile(True, True), clb_split(template, a.xing_ps)
+    else:
+        in_reach = name == "v1"
+        out_reach = name in ("v1", "v2")
+        out_mode = "mux" if name == "v3b" else "direct"
+        express = a.express if name == "v3c" else 0
+        new_tile = clb_tile(in_reach, out_reach, express)
+        new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express)
+    xml = xml.replace(tile, new_tile).replace(pb, new_pb)
+    xml = split_layout(xml)
+    for tag in FROZEN:
+        if section(xml, tag) != section(template, tag):
+            sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")
+    return xml
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("template", type=Path)
+    p.add_argument("out_dir", type=Path)
+    p.add_argument("--xing-ps", type=float, default=549.0)
+    p.add_argument("--bundle", type=int, default=4)
+    p.add_argument("--express", type=int, default=2)
+    p.add_argument("--bundle-mux-ps", type=float, default=30.0)
+    p.add_argument("--only", default=",".join(ALL))
+    p.add_argument("--suffix", default="", help="added to file names, e.g. _x339")
+    a = p.parse_args()
+    template = a.template.read_text()
+    a.out_dir.mkdir(parents=True, exist_ok=True)
+    for name in a.only.split(","):
+        if name not in ALL:
+            sys.exit(f"unknown arch {name}")
+        out = a.out_dir / f"clb3d_{name}{a.suffix}.xml"
+        out.write_text(build(template, name, a))
+        print(f"wrote {out}")
+
+
+if __name__ == "__main__":
+    main()
