@@ -23,6 +23,8 @@ Archs (one file each, written to OUT_DIR):
          does O[10+k] (layer 1). Any FLE can leave on either layer; the far leg pays a crossing.
   v3c    v3a + X express outputs per half: pins on the OTHER layer, each fed by a 10:1 mux over
          all of this half's FLEs (pays a crossing).
+  pins3d Control: the stock 10-FLE CLB and layout, with every CLB pin also reaching the other
+         layer (layer_offset="1"). Same pin reach as split/v1, no split CLB. Tiles only.
 
 Delays: template LUT/FF/crossbar delays. Crossbars wider than the stock 50 inputs are slowed
 with Ryu's measured scale for the 60-input split crossbar (1.043 pins / 1.023 feedback),
@@ -46,7 +48,7 @@ XBAR_PIN_PS, XBAR_FB_PS = 95.0, 75.0      # template crossbar delays
 TILE_AREA_10 = 53894                      # template clb tile area (10 FLEs)
 SIDES = ("left", "top", "right", "bottom")
 FROZEN = ("device", "switchlist", "segmentlist", "directlist")
-ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c")
+ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d")
 
 
 def xbar_delays(n_inputs):
@@ -244,6 +246,16 @@ def split_layout(xml):
 
 def build(template, name, a):
     xml = template
+    if name == "pins3d":
+        tile = element(xml, r'<tile name="clb"', "tile")
+        new_tile, n = re.subn(r'<loc side="(\w+)">', r'<loc side="\1" layer_offset="1">', tile)
+        if n != 4:
+            sys.exit("ERROR: pins3d: expected 4 clb <loc> lines")
+        xml = xml.replace(tile, new_tile)
+        for tag in FROZEN:
+            if section(xml, tag) != section(template, tag):
+                sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")
+        return xml
     tile = element(xml, r'<tile name="clb"', "tile")
     pb = element(xml, r'<pb_type name="clb">')
     if name == "split":

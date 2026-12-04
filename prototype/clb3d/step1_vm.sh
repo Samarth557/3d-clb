@@ -2,13 +2,14 @@
 # clb3d step 1 on the VM: build Ryu's VPR in a SEPARATE copy of LaZagna, then run one
 # ITD_quick design (spmv) at CW300 on 3D SB 66% for two archs on that same VPR:
 #   sb66   stock LaZagna 3D SB template (unchanged)
+#   pins3d stock CLB with every pin also reaching the other layer (control for split/v1)
 #   split  Ryu's split CLB (make_clb3d_archs.py --only split)
 # ~/LaZagna (our Stage 2 build) is only read, never changed.
 #
 # Usage:  bash step1_vm.sh setup    # once: copy LaZagna, patch, build (~1 h)
 #         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
 #         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
-# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 split v1 v2 v3a v3b v3c)
+# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c)
 #         BUNDLES="4"  bundle widths for v* archs, e.g. BUNDLES="0 2 6 10"
 #         SEEDS="1"    placement seeds, e.g. SEEDS="1 2 3"
 #         GRID=100     3D grid size (GRID x GRID x 2), smaller = denser
@@ -117,7 +118,7 @@ check() {
   # gets its own arch files and log folders (_x<ps> _b<wires> _g<grid> _s<seed>).
   g=""; [ "$GRID" != 100 ] && g="_g$GRID"
   for a in $ARCHS; do
-    bl=$BUNDLES; { [ "$a" = split ] || [ "$a" = sb66 ]; } && bl=4
+    bl=$BUNDLES; case $a in split|sb66|pins3d) bl=4;; esac
     for b in $bl; do
       sfx=""
       if [ "$a" = sb66 ]; then
