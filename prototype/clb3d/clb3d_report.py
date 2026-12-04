@@ -77,7 +77,7 @@ def run_result(d):
 
 
 def geomean(designs, dirs):
-    """Per config: geomean CP and WL over the designs every config routed, after averaging seeds.
+    """Per config: geomean CP and WL vs sb66 over the designs both routed, after averaging seeds.
     Ratios are against sb66 at the same channel width and grid."""
     import math
     per = {}      # (config, design) -> list of (cp, wl) over seeds
@@ -93,25 +93,33 @@ def geomean(designs, dirs):
         else:
             per.setdefault((config, design), []).append(r)
     configs = sorted({c for c, _ in per} | set(failed))
-    common = [x for x in designs if all((c, x) in per and x not in failed.get(c, ()) for c in configs)]
+
     def base_of(c):  # sb66 at the same channel width and grid
         cw = re.search(r"_cw\d+", c).group(0)
         g = re.search(r"_g\d+", c)
         return "sb66" + cw + (g.group(0) if g else "")
-    gm = {}
+
+    def mean(c, x, k):
+        v = per[(c, x)]
+        return sum(r[k] for r in v) / len(v)
+
+    def gmean(vals):
+        return math.exp(sum(map(math.log, vals)) / len(vals))
+
+    # Each config is compared with sb66 on the designs BOTH routed (n_des), so configs that
+    # were only run on some designs (e.g. spmv-only sweeps) don't shrink everyone's set.
+    print(f"{'config':32s} {'n_des':>5s} {'CP_geo':>7s} {'vs_sb66':>7s} {'WL_geo':>9s} {'vs_sb66':>7s}  failed")
     for c in configs:
-        if common:
-            cps = [sum(v[0] for v in per[(c, x)]) / len(per[(c, x)]) for x in common]
-            wls = [sum(v[1] for v in per[(c, x)]) / len(per[(c, x)]) for x in common]
-            gm[c] = (math.exp(sum(map(math.log, cps)) / len(cps)), math.exp(sum(map(math.log, wls)) / len(wls)))
-    print(f"designs routed by every config: {len(common)}/{len(designs)}  ({' '.join(common)})")
-    print(f"{'config':32s} {'CP_geo':>7s} {'vs_sb66':>7s} {'WL_geo':>9s} {'vs_sb66':>7s} {'failed':s}")
-    for c in configs:
-        cp, wl = gm.get(c, (float("nan"), float("nan")))
         base = base_of(c)
-        rc = f"{100 * (cp / gm[base][0] - 1):+.1f}%" if base in gm and c in gm else "-"
-        rw = f"{100 * (wl / gm[base][1] - 1):+.1f}%" if base in gm and c in gm else "-"
-        print(f"{c:32s} {cp:7.3f} {rc:>7s} {wl:9.0f} {rw:>7s} {' '.join(sorted(failed.get(c, ())))}")
+        ds = [x for x in designs if (c, x) in per and (base, x) in per
+              and x not in failed.get(c, ()) and x not in failed.get(base, ())]
+        if not ds:
+            print(f"{c:32s} {0:5d} {'-':>7s} {'-':>7s} {'-':>9s} {'-':>7s}  {' '.join(sorted(failed.get(c, ())))}")
+            continue
+        cp, wl = gmean([mean(c, x, 0) for x in ds]), gmean([mean(c, x, 1) for x in ds])
+        bcp, bwl = gmean([mean(base, x, 0) for x in ds]), gmean([mean(base, x, 1) for x in ds])
+        print(f"{c:32s} {len(ds):5d} {cp:7.3f} {100 * (cp / bcp - 1):+6.1f}% {wl:9.0f} {100 * (wl / bwl - 1):+6.1f}%  "
+              f"{' '.join(sorted(failed.get(c, ())))}")
 
 
 def summary(dirs):
