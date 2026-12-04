@@ -97,7 +97,7 @@ def geomean(designs, dirs):
     def base_of(c):  # sb66 at the same channel width and grid
         cw = re.search(r"_cw\d+", c).group(0)
         g = re.search(r"_g\d+", c)
-        return "sb66" + cw + (g.group(0) if g else "")
+        return "sb66" + cw + ("_ci" if c.endswith("_ci") or "_ci_" in c else "") + (g.group(0) if g else "")
 
     def mean(c, x, k):
         v = per[(c, x)]

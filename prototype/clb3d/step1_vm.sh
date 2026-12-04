@@ -17,13 +17,15 @@
 #         SET=ITD_quick   benchmark folder under ~/LaZagna/benchmarks (ITD_quick or VTR_benchmarks;
 #                         LaZagna only knows the top modules of a few named folders)
 #         Runs that already routed are skipped, so a stopped run can be restarted.
+#         INDIE=1      sensitivity check: inter-die input CB pays LaZagna's ipin_inter_layer_cblock
+#                      (one-line <device> edit, agreed with S as a check only; runs get _ci)
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/${REV:-clb3d}/prototype   # REV=<commit> skips GitHub's cache
-DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}
+DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}
 mkdir -p $W/logs
 
 fetch() {
@@ -72,8 +74,8 @@ EOF
   echo "== setup done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
 }
 
-run() {  # name arch_file seed
-  name=$1; arch=$2; seed=${3:-1}
+run() {  # name arch_file seed [extra VPR options]
+  name=$1; arch=$2; seed=${3:-1}; extra=${4:-}
   cd $S
   {
     printf 'experiment_name: "%s"\n' "$name"
@@ -83,7 +85,7 @@ run() {  # name arch_file seed
     printf 'seeds:\n  mode: fixed\n  value: %s\n' "$seed"
     printf 'switch_block_3d:\n  connectivity: [0.66]\n  connection_type: ["subset"]\n  switch_name: "3D_SB_switch"\n'
     printf '  segment_name: "3D_SB_connection"\n  input_pattern: []\n  output_pattern: []\n  location_pattern: ["repeated_interval"]\n  grid_csv_path: ""\n'
-    printf 'advanced:\n  additional_vpr_options: "--timing_report_detail detailed --timing_report_npaths 1"\n'
+    printf 'advanced:\n  additional_vpr_options: "--timing_report_detail detailed --timing_report_npaths 1%s"\n' "$extra"
   } > setup_files/clb3d_$name.yaml
   echo "=== $name start $(date)"
   timeout 6h python3 lazagna/main.py -f setup_files/clb3d_$name.yaml > $W/logs/$name.lazagna.log 2>&1 || echo "(LaZagna exited non-zero, see $W/logs/$name.lazagna.log)"
@@ -98,7 +100,7 @@ run() {  # name arch_file seed
 }
 
 pattern() {  # log folders of one design at this channel width (any delay/bundle/grid/seed)
-  for d in $W/logs/*_${1}_cw$CW $W/logs/*_${1}_cw${CW}_[xbsg]*; do [ -d "$d" ] && echo $d; done
+  for d in $W/logs/*_${1}_cw$CW $W/logs/*_${1}_cw${CW}_[xbsgc]*; do [ -d "$d" ] && echo $d; done
 }
 
 report() {
@@ -139,12 +141,21 @@ check() {
       for b in $bl; do
         sfx=""
         if [ "$a" = sb66 ]; then
-          cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
+          [ "$INDIE" = 1 ] && sfx="_ci"
+          cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66$sfx.xml
         else
           # pins3d and stage1 have no in-CLB crossing, so its runs don't depend on XING.
           [ "$XING" != 549 ] && [ "$a" != pins3d ] && [ "$a" != stage1 ] && sfx="_x$XING"; [ "$b" != 4 ] && sfx="${sfx}_b$b"
           python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --bundle $b --suffix "$sfx" > /dev/null
         fi
+        if [ "$INDIE" = 1 ]; then
+          f=$T/clb3d/clb3d_$a$sfx.xml
+          [ "$a" != sb66 ] && { mv $f $T/clb3d/clb3d_$a${sfx}_ci.xml; sfx="${sfx}_ci"; f=$T/clb3d/clb3d_$a$sfx.xml; }
+          sed -i 's/input_inter_die_switch_name="ipin_cblock"/input_inter_die_switch_name="ipin_inter_layer_cblock"/' $f
+          grep -q 'input_inter_die_switch_name="ipin_inter_layer_cblock"' $f || { echo "STOP: INDIE edit failed in $f"; exit 1; }
+        fi
+        # h1/h0 have two CLB types; without this the packer fills only the 2-die one.
+        vo=""; case $a in h1|h0) vo=" --balance_block_type_utilization on";; esac
         for seed in $SEEDS; do
           sd=""; [ "$seed" != 1 ] && sd="_s$seed"
           name=${a}_${DESIGN}_cw$CW$sfx$g$sd
@@ -152,7 +163,7 @@ check() {
                $W/logs/$name/openfpgashell.log $W/logs/$name/vpr_stdout.log; then
             echo "=== $name already done, skipping"; continue
           fi
-          run $name "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml" $seed
+          run $name "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml" $seed "$vo"
         done
       done
     done

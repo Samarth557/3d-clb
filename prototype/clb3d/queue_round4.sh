@@ -5,7 +5,10 @@
 #   h1     V1 + all DSP/memory on die 1 (2x density) over plain 10-FLE CLBs
 #   h0     control: V1 + hard blocks split over both dies, each over/under a plain CLB
 #   stage1 our Stage 1 hetero arch (stock CLB), rerun on this VPR
-# sb66 and homogeneous v1 come from the final queue.
+# sb66 and homogeneous v1 come from the final queue. h1/h0 pack with
+# --balance_block_type_utilization on, so the plain CLBs under/over hard blocks get used.
+# Part 2: sensitivity check (agreed with S): inter-die input CB at LaZagna's 245 ps
+# ipin_inter_layer_cblock instead of the free 106 ps ipin_cblock, for sb66 / pins3d / v1 (_ci).
 set -u
 cd ~
 curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/9a4c9c3d592a0f1319620d10d6a63ed9b9fb679b/prototype/clb3d/step1_vm.sh -o step1_vm.sh
@@ -15,4 +18,9 @@ VTR="bgm stereovision2 mkDelayWorker32B"
 export XING=137 BUNDLES=4 SEEDS=1 ARCHS="h1 h0 stage1"
 DESIGNS="$ITD" bash step1_vm.sh check
 SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
+echo "##### part 2: inter-die input CB sensitivity (_ci)"
+export ARCHS="sb66 pins3d v1" INDIE=1
+DESIGNS="$ITD" bash step1_vm.sh check
+SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
+
 echo "##### ALL DONE $(date)"
