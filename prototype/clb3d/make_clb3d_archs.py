@@ -32,6 +32,12 @@ layer with every pin reaching both layers (so LUT capacity per column also equal
   h0     Control for h1: v1 CLB; the template's DSP/memory columns on layer 0, the same number
          shifted by 4 columns on layer 1, clb2d on the other layer of each. Hard blocks over
          logic on both layers, no logic/hard-block layer split.
+  h1d    h1 with the layered DSP (after the 2-die DSP shared by S, 2026-12-03, ported to our
+         template's models and delays): the DSP tile spans both layers; layer 0 holds optional
+         input registers + the multiplier(s), layer 1 optional output registers; the l0->l1 edge
+         pays --xing-ps. Inputs + clk on layer 0 only, results on layer 1 reaching both layers
+         (as in their tile). DSP columns at startx 2 repeatx 4 (same DSP count as the template,
+         each DSP now on both layers); memory on layer 1 at 2x density over clb2d.
   stage1 Our Stage 1 hetero arch on this VPR: stock CLB, outputs and IO inpads reach both
          layers, layer 0 logic only, all DSP/memory on layer 1 at 2x density.
 
@@ -57,7 +63,7 @@ XBAR_PIN_PS, XBAR_FB_PS = 95.0, 75.0      # template crossbar delays
 TILE_AREA_10 = 53894                      # template clb tile area (10 FLEs)
 SIDES = ("left", "top", "right", "bottom")
 FROZEN = ("device", "switchlist", "segmentlist", "directlist")
-ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d", "h1", "h0", "stage1")
+ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d", "h1", "h0", "stage1", "h1d")
 
 
 def xbar_delays(n_inputs):
@@ -267,8 +273,8 @@ def set_layers(xml, l0, l1):
     return new
 
 
-def hard_pins_both_layers(xml):
-    for t in ("spram", "complex_dsp"):
+def hard_pins_both_layers(xml, tiles=("spram", "complex_dsp")):
+    for t in tiles:
         tile = element(xml, rf'<tile name="{t}"', "tile")
         new, n = re.subn(r'<loc side="(\w+)">', r'<loc side="\1" layer_offset="1">', tile)
         if not n:
@@ -289,7 +295,116 @@ def add_clb2d(xml, template):
     return xml.replace("</complexblocklist>", "  " + pb + "\n  </complexblocklist>", 1)
 
 
-def hetero(xml, template, name):
+FF_TIMING = '<T_setup value="80.2421e-12" port="{p}.D" clock="clk"/>\n<T_clock_to_Q max="150.7579e-12" port="{p}.Q" clock="clk"/>'
+
+
+def reg_bits(name, n):
+    """n optional registers (latch + bypass mux), as in the layered DSP."""
+    return f'''<pb_type name="{name}" num_pb="{n}">
+  <input name="in" num_pins="1"/><output name="out" num_pins="1"/><clock name="clk" num_pins="1"/>
+  <pb_type name="{name}_reg" blif_model=".latch" num_pb="1" class="flipflop">
+    <input name="D" num_pins="1" port_class="D"/><output name="Q" num_pins="1" port_class="Q"/>
+    <clock name="clk" num_pins="1" port_class="clock"/>
+    {FF_TIMING.format(p=name + "_reg")}
+  </pb_type>
+  <interconnect>
+    <direct name="in2reg" input="{name}.in" output="{name}_reg.D"/>
+    <mux name="bypass" input="{name}.in {name}_reg.Q" output="{name}.out"/>
+    <direct name="clk2reg" input="{name}.clk" output="{name}_reg.clk"/>
+  </interconnect>
+</pb_type>'''
+
+
+def ldsp_mode(mode, model, prim, a, b, n, xing):
+    """One multiplier mode of the layered DSP: n x (l0: a+b input regs + multiplier on layer 0,
+    l1: a+b output regs on layer 1). Multiplier model and delay are the template's."""
+    y = a + b
+    l0, l1 = f"{mode}_l0", f"{mode}_l1"
+    off0, off1 = " ".join(["0"] * n), " ".join(["1"] * n)
+    ic = []
+    lo = 0
+    for i in range(n):
+        ic.append(f'<direct name="ia{i}" input="complex_dsp.I[{lo + a - 1}:{lo}]" output="{l0}[{i}].a"/>')
+        ic.append(f'<direct name="ib{i}" input="complex_dsp.I[{lo + y - 1}:{lo + a}]" output="{l0}[{i}].b"/>')
+        ic.append(f'<direct name="x{i}" input="{l0}[{i}].y" output="{l1}[{i}].in" layer_crossing_delay="{xing}e-12"/>')
+        ic.append(f'<direct name="o{i}" input="{l1}[{i}].out" output="complex_dsp.result[{i * y + y - 1}:{i * y}]"/>')
+        lo += y
+    ic.append(f'<complete name="clks" input="complex_dsp.clk" output="{l0}.clk {l1}.clk"/>')
+    return f'''<mode name="{mode}">
+  <pb_type name="{l0}" num_pb="{n}" instance_layer_offsets="{off0}">
+    <input name="a" num_pins="{a}"/><input name="b" num_pins="{b}"/><output name="y" num_pins="{y}"/><clock name="clk" num_pins="1"/>
+    {reg_bits(mode + "_a", a)}
+    {reg_bits(mode + "_b", b)}
+    <pb_type name="{prim}" blif_model=".subckt {model}" num_pb="1">
+      <input name="A" num_pins="{a}"/><input name="B" num_pins="{b}"/><output name="Y" num_pins="{y}"/>
+      <delay_constant max="2.7654e-9" in_port="{prim}.A" out_port="{prim}.Y"/>
+      <delay_constant max="2.7654e-9" in_port="{prim}.B" out_port="{prim}.Y"/>
+    </pb_type>
+    <interconnect>
+      <direct name="a2bit" input="{l0}.a" output="{mode}_a[{a - 1}:0].in"/>
+      <direct name="b2bit" input="{l0}.b" output="{mode}_b[{b - 1}:0].in"/>
+      <direct name="bit2a" input="{mode}_a[{a - 1}:0].out" output="{prim}.A"/>
+      <direct name="bit2b" input="{mode}_b[{b - 1}:0].out" output="{prim}.B"/>
+      <direct name="y2out" input="{prim}.Y" output="{l0}.y"/>
+      <complete name="clk0" input="{l0}.clk" output="{mode}_a[{a - 1}:0].clk {mode}_b[{b - 1}:0].clk"/>
+    </interconnect>
+  </pb_type>
+  <pb_type name="{l1}" num_pb="{n}" instance_layer_offsets="{off1}">
+    <input name="in" num_pins="{y}"/><output name="out" num_pins="{y}"/><clock name="clk" num_pins="1"/>
+    {reg_bits(mode + "_y", y)}
+    <interconnect>
+      <direct name="in2bit" input="{l1}.in" output="{mode}_y[{y - 1}:0].in"/>
+      <direct name="bit2out" input="{mode}_y[{y - 1}:0].out" output="{l1}.out"/>
+      <complete name="clk1" input="{l1}.clk" output="{mode}_y[{y - 1}:0].clk"/>
+    </interconnect>
+  </pb_type>
+  <interconnect>
+    {chr(10).join(ic)}
+  </interconnect>
+</mode>'''
+
+
+def layered_dsp(xml, xing):
+    """Replace the template's complex_dsp tile and pb_type with the 2-layer layered DSP."""
+    tile = element(xml, r'<tile name="complex_dsp"', "tile")
+    new_tile = f'''<tile name="complex_dsp" layer_span="2" height="1" width="1" area="253779">
+      <sub_tile name="complex_dsp">
+        <equivalent_sites>
+          <site pb_type="complex_dsp" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="I" num_pins="74"/>
+        <output name="result" num_pins="74"/>
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10">
+          <fc_override fc_type="frac" fc_val="0" port_name="clk"/>
+        </fc>
+        <pinlocations pattern="custom">
+          <loc side="left" pin_layer="0">complex_dsp.clk complex_dsp.I[0:36]</loc>
+          <loc side="right" pin_layer="0">complex_dsp.I[37:73]</loc>
+          <loc side="left" pin_layer="1" layer_offset="1">complex_dsp.result[73:37]</loc>
+          <loc side="right" pin_layer="1" layer_offset="1">complex_dsp.result[36:0]</loc>
+        </pinlocations>
+      </sub_tile>
+    </tile>'''
+    pb = element(xml, r'<pb_type name="complex_dsp">')
+    phys = re.search(r'<mode name="physical".*?</mode>', pb, re.S).group(0)
+    new_pb = f'''<pb_type name="complex_dsp">
+      <input name="I" num_pins="74"/>
+      <output name="result" num_pins="74"/>
+      <clock name="clk" num_pins="1"/>
+      {phys}
+      {ldsp_mode("one_mult_27x27", "one_mult_27x27", "mult_27x27", 27, 27, 1, xing)}
+      {ldsp_mode("two_mult_18x19", "two_mult_18x19", "mult_18x19", 18, 19, 2, xing)}
+    </pb_type>'''
+    return xml.replace(tile, new_tile).replace(pb, new_pb)
+
+
+def hetero(xml, template, name, xing=0):
+    if name == "h1d":
+        xml = hard_pins_both_layers(add_clb2d(layered_dsp(xml, xing), template), ("spram",))
+        l0 = LAYER.format(d=0, fill="clb", cols=cols(("complex_dsp", 2, 4), ("clb2d", 4, 4)))
+        l1 = LAYER.format(d=1, fill="EMPTY", cols=cols(("spram", 4, 4)))
+        return set_layers(xml, l0, l1)
     xml = hard_pins_both_layers(add_clb2d(xml, template))
     if name == "h1":
         l0 = LAYER.format(d=0, fill="clb", cols=cols(("clb2d", 2, 4), ("clb2d", 4, 4)))
@@ -347,14 +462,14 @@ def build(template, name, a):
     if name == "split":
         new_tile, new_pb = clb_tile(True, True), clb_split(template, a.xing_ps)
     else:
-        in_reach = name in ("v1", "h1", "h0")
-        out_reach = name in ("v1", "v2", "h1", "h0")
+        in_reach = name in ("v1", "h1", "h0", "h1d")
+        out_reach = name in ("v1", "v2", "h1", "h0", "h1d")
         out_mode = "mux" if name == "v3b" else "direct"
         express = a.express if name == "v3c" else 0
         new_tile = clb_tile(in_reach, out_reach, express)
         new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express)
     xml = xml.replace(tile, new_tile).replace(pb, new_pb)
-    xml = hetero(xml, template, name) if name in ("h1", "h0") else split_layout(xml)
+    xml = hetero(xml, template, name, a.xing_ps) if name in ("h1", "h0", "h1d") else split_layout(xml)
     for tag in FROZEN:
         if section(xml, tag) != section(template, tag):
             sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")
