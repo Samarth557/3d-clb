@@ -18,6 +18,7 @@ Whole design:
 
 Usage: clb3d_report.py [--clb-xing-ns 0.549] RUN_DIR [RUN_DIR ...]
        clb3d_report.py --summary RUN_DIR [...]   # mean/min/max CP and mean WL over seeds (_s<N>)
+       clb3d_report.py --geomean d1,d2,... RUN_DIR [...]   # per config: geomean over designs
 """
 import re
 import sys
@@ -65,6 +66,54 @@ def tsv_edges(tsv, name, xing):
             yield f
 
 
+def run_result(d):
+    txt = "\n".join(f.read_text(errors="ignore") for n in ("vpr_stdout.log", "openfpgashell.log", "vpr.out")
+                    for f in sorted(Path(d).rglob(n)))
+    cp = re.findall(r"Final critical path delay \(least slack\): ([\d.]+) ns", txt)
+    wl = re.findall(r"Total wirelength: (\d+)", txt)
+    if "Circuit successfully routed" in txt and cp and wl:
+        return float(cp[-1]), int(wl[-1])
+    return None
+
+
+def geomean(designs, dirs):
+    """Per config: geomean CP and WL over the designs every config routed, after averaging seeds.
+    Ratios are against sb66 at the same channel width and grid."""
+    import math
+    per = {}      # (config, design) -> list of (cp, wl) over seeds
+    failed = {}   # config -> designs with a failed seed
+    for d in map(Path, dirs):
+        design = next((x for x in sorted(designs, key=len, reverse=True) if f"_{x}_cw" in d.name), None)
+        if design is None:
+            continue
+        config = re.sub(r"_s\d+$", "", d.name.replace(f"_{design}_", "_", 1))
+        r = run_result(d)
+        if r is None:
+            failed.setdefault(config, set()).add(design)
+        else:
+            per.setdefault((config, design), []).append(r)
+    configs = sorted({c for c, _ in per} | set(failed))
+    common = [x for x in designs if all((c, x) in per and x not in failed.get(c, ()) for c in configs)]
+    def base_of(c):  # sb66 at the same channel width and grid
+        cw = re.search(r"_cw\d+", c).group(0)
+        g = re.search(r"_g\d+", c)
+        return "sb66" + cw + (g.group(0) if g else "")
+    gm = {}
+    for c in configs:
+        if common:
+            cps = [sum(v[0] for v in per[(c, x)]) / len(per[(c, x)]) for x in common]
+            wls = [sum(v[1] for v in per[(c, x)]) / len(per[(c, x)]) for x in common]
+            gm[c] = (math.exp(sum(map(math.log, cps)) / len(cps)), math.exp(sum(map(math.log, wls)) / len(wls)))
+    print(f"designs routed by every config: {len(common)}/{len(designs)}  ({' '.join(common)})")
+    print(f"{'config':32s} {'CP_geo':>7s} {'vs_sb66':>7s} {'WL_geo':>9s} {'vs_sb66':>7s} {'failed':s}")
+    for c in configs:
+        cp, wl = gm.get(c, (float("nan"), float("nan")))
+        base = base_of(c)
+        rc = f"{100 * (cp / gm[base][0] - 1):+.1f}%" if base in gm and c in gm else "-"
+        rw = f"{100 * (wl / gm[base][1] - 1):+.1f}%" if base in gm and c in gm else "-"
+        print(f"{c:32s} {cp:7.3f} {rc:>7s} {wl:9.0f} {rw:>7s} {' '.join(sorted(failed.get(c, ())))}")
+
+
 def summary(dirs):
     groups = {}
     for d in map(Path, dirs):
@@ -86,6 +135,8 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["--summary"]:
         return summary(args[1:])
+    if args[:1] == ["--geomean"]:
+        return geomean(args[1].split(","), args[2:])
     xing = 0.549
     if args[:1] == ["--clb-xing-ns"]:
         xing, args = float(args[1]), args[2:]
