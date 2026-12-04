@@ -88,9 +88,10 @@ run() {  # name arch_file seed
   echo "=== $name start $(date)"
   timeout 6h python3 lazagna/main.py -f setup_files/clb3d_$name.yaml > $W/logs/$name.lazagna.log 2>&1 || echo "(LaZagna exited non-zero, see $W/logs/$name.lazagna.log)"
   rm -rf $W/logs/$name && mkdir -p $W/logs/$name
-  for f in $(find tasks_run -path "*$name*" \( -name openfpgashell.log -o -name vpr_stdout.log -o -name "report_timing.setup.rpt" -o -name internal_layers.tsv \)); do
+  for f in $(find tasks_run -path "*$name*" \( -name openfpgashell.log -o -name vpr_stdout.log -o -name "report_timing.setup.rpt" -o -name internal_layers.tsv -o -name "*.net" \)); do
     cp "$f" $W/logs/$name/
   done
+  gzip -f $W/logs/$name/*.net 2>/dev/null || true   # packed netlist, for the die-aware packing estimate
   find results -path "*$name*" -name "*results*.csv" -exec cp {} $W/logs/$name/ \;
   rm -rf base_rrg/* rrg_3d/* 3d_rrg/* tasks_run/*$name*
   echo "=== $name done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
