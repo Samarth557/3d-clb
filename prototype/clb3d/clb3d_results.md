@@ -1,0 +1,179 @@
+# clb3d results log
+
+This is a running log of every result that matters for the final report: what we tried, the numbers, what we decided and why. It covers everything since we ported Ryu Tran's split CLB onto LaZagna (2026-12-03). New rows go in as the final queue and Round 4 finish.
+
+Scripts live in repo `Samarth557/3d-clb`, branch `clb3d`, `prototype/clb3d/`, with copies in this folder.
+
+## Setup (the same for every run unless a row says otherwise)
+
+- **Fabric:** LaZagna's stock 3D SB template (`arch_files/templates/dsp_bram/vtr_arch_dsp_bram.xml`), two dies, 3D switch-block connectivity 66% (`subset`, `repeated_interval`).
+- **Golden rule:** only `<layout>`, `<models>`, `<tiles>` and `<complexblocklist>` change. `make_clb3d_archs.py` checks that `<device>`, `<switchlist>`, `<segmentlist>` and `<directlist>` stay byte-identical. The one exception is the `_ci` sensitivity check (see Caveats), which S approved.
+- **VPR:** Ryu's split-3d-clb VPR patch on VTR 5abd3acaa, linked into OpenFPGA 9f473f97. The flow is VPR only: OpenFPGA stops right after VPR. The build is in `~/LaZagna_split` on the VM. It uses the delta place-delay model for multi-die, so its numbers don't match our older Stage 1/2 tables.
+- **Benchmarks:** ITD_quick (11 designs) plus VTR bgm, stereovision2 and mkDelayWorker32B, 14 designs in all. LU8PEEng fails before VPR starts, so it is excluded.
+- **Grid and width:** 100×100×2 grid (about 5% utilization), channel width 300.
+- **Crossing delay ("xing"), the die crossing inside a block:**
+  - Main value 137 ps. That equals LaZagna's own inter-layer increment (323 vs 186 ps for an L4 wire) and keeps Ryu's ratio of crossing to routing hop.
+  - Pessimistic value 549 ps, Ryu's laid-out number. His routing is about 3× slower than ours, which is why 137 ps is the main value.
+- **Metrics:**
+  - Critical path (CP) and total wirelength (WL), from VPR.
+  - Geomean against stock sb66 at the same channel width and grid, over the designs both configs routed (`clb3d_report.py --geomean`).
+  - CP breakdown from the detailed timing report (`clb3d_cpbreak.py`).
+
+## Block variants
+
+| name | what it is | status |
+|---|---|---|
+| sb66 | stock CLB (10 FLEs) on the 3D SB template | baseline |
+| pins3d | stock CLB, every pin also reaches the other die (tiles only) | control for the "pins on both dies" effect |
+| split | Ryu's split CLB: 20 FLEs, 10 per die; each die's crossbar takes its own 40 pins and all 20 FLE outputs; feedback from the other die pays xing | his design, now the baseline |
+| V1 | 2 child "half" pb_types (one per die), each with its own crossbar over its own 40 pins, its own 10 FLE outputs and a B-wire bundle from the other half (default B=4, 30 ps select mux); all pins reach both dies | main split design |
+| V1 b0 | V1 with no bundle | control |
+| V2 | V1 with input pins on their own die only | dropped |
+| V3a | V2 with output pins on their own die only too | dropped |
+| V3b / V3c | V3a + a 2:1 output mux across dies / express outputs to the other die | held, then dropped |
+| v1p | V1 whose bundle can also carry a raw input pin (bundle mux over 10 FLE outputs + 40 pins, 50 ps assumed) | fix for the V1 detour (see below) |
+| h1 | V1 everywhere, all DSP + memory on die 1 at 2× column density, a plain 10-FLE CLB (clb2d, pins reach both dies) under each hard block; hard-block pins reach both dies; LUT and hard-block counts equal stock; packed with `--balance_block_type_utilization on` | Round 4 |
+| h0 | control for h1: hard blocks split over both dies, each over or under a clb2d | Round 4 |
+| h1d | h1 with the layered DSP (see below) | Round 4 |
+| h1p | h1 with the v1p CLB | **final pick, pending Round 4** |
+| stage1 | our Stage 1 hetero arch (stock CLB with outputs and IO inpads reaching both dies; die 0 logic only; die 1 logic + all DSP/memory at 2×), rerun on this VPR | Round 4 baseline |
+
+## Results so far
+
+### 1. First port, spmv, CW300, 1 seed, xing 549 ps (2026-12-03)
+
+| config | CP (ns) | WL |
+|---|---|---|
+| sb66 | 6.84 | 117,911 |
+| split | 7.69 | 113,235 |
+| V1 | 6.82 | 114,405 |
+| V2 | 6.51 | 128,658 |
+| V3a | 8.05 | 148,320 |
+
+- split pays 2 in-CLB and 4 routing die crossings on its critical path.
+- V1 needs far fewer paid in-CLB crossings than split: 886 against 2,637.
+- **V3a shows the output side needs to reach both dies.** Without it, CP is +24% against V2 and WL +26%.
+- **V2 is fast on spmv, but its WL is +9%.** Over 3 seeds it was noisy (below), so it was dropped.
+
+### 2. Stress test part 1, spmv, CW300
+
+- **Bundle width, 1 seed, xing 549 ps (V1 CP):**
+
+  | width | 2 | 4 | 6 | 10 |
+  |---|---|---|---|---|
+  | V1 CP (ns) | 6.68 | 6.82 | 6.84 | 6.84 |
+  | sat% | 29 | 14 | 6 | 0 |
+
+  - CLB count is 406–407 at every width.
+  - V1 b0 gave 6.30 ns, but V2 b0 gave 6.77. The spread is noise.
+  - Decision: keep 4.
+- **3 seeds, mean CP (ns):**
+
+  | | sb66 | split | V1 b4 | V1 b0 | V2 |
+  |---|---|---|---|---|---|
+  | xing 549 ps | 6.66 (±2.5%) | 7.50 | 6.80 | 6.52 | 6.53 |
+  | xing 137 ps | — | 6.65 | 6.46 | 6.52 | 6.77 |
+
+  - At 549 ps V2's WL is +7%. V1 b0 is the same at both delays because it has no crossings, which serves as a sanity check.
+  - At 137 ps V1 b4 is −3.0% CP and −5% WL against sb66, but that is within noise.
+
+### 3. Congestion, spmv, 3 seeds, xing 137 ps
+
+- **Every config routes** at CW100 on the 100×100 grid and at CW150 on 50×50.
+- **CP at CW100 is 6.57–6.68 ns,** which is noise.
+- **Wirelength:** the configs with cross-die pins are −7 to −10%.
+
+### 4. 14-design geomean, CW300, xing 137 ps, 1 seed (2026-12-04)
+
+| config vs sb66 | CP | WL |
+|---|---|---|
+| split | +0.2% | −10.2% |
+| V1 b4 | −0.1% | −9.8% |
+| V1 b0 | +3.1% | −7.6% |
+| pins3d | +1.8% | −8.8% |
+
+- **Finding:** CP ties stock. WL drops by about 10%, but the pins3d control already gets most of that drop. So the WL gain comes from pins reaching both dies, not from splitting the CLB.
+- An earlier 3-design result (dense VTR designs, CP −5 to −6%) did not hold up across all 14. It was single-seed noise.
+
+### 5. Die-aware packing bound (2026-12-04)
+
+- **Method:** count the in-CLB crossings on each critical path and multiply by the crossing cost.
+- **Result at 137 ps per crossing:** the most CP that perfect die-aware packing could save is 1.4% geomean for split (5.2% at best, attention_layer) and 0.6% for V1. Both are below seed noise, so we decided not to work on VPR's packer.
+- **Correction (later finding):** for V1 an in-CLB crossing really costs about 0.6 ns, not 137 ps (see "V1 detour" below). So V1's bound was too small. The v1p fix addresses the cause directly instead.
+
+### 6. Critical-path breakdown (`clb3d_cpbreak.py`, 14 designs, CW300, xing 137 ps, 1 seed)
+
+Mean % of CP:
+
+| | routing | die changes in routing | CLB internal | in-CLB crossing | LUT | DSP | die changes per path |
+|---|---|---|---|---|---|---|---|
+| sb66 | 55 | 0.6 | 11 | 0 | 25 | 7 | 0.9 |
+| pins3d | 52 | 2.5 | 12 | 0 | 27 | 7 | 0.9 |
+| split | 51 | 14 | 11 | 2.5 | 27 | 7 | 5.0 |
+| V1 | 50 | 13 | 12 | 1.2 | 28 | 7 | 4.8 |
+
+- **Routing is about half of CP, and it is the only part 3D can shorten.** LUTs (25–30%) and CLB internals (about 12%) are logic depth and don't change.
+- **V1 and split swap flat hops for die hops,** about 5 die changes per path against 1 for stock. Total routing time stays the same, so CP ties.
+- **The DSP is on the critical path in only 4 of 14 designs:** bwave, robot_rl, stereovision2 and tpu, at about 25% of CP each. Memory never is. So DSP-over-logic can only help those 4, which fits Stage 1's −2.1% average.
+- **At about 5% utilization paths are already short.** That is why the final candidates also run on a 50×50 grid.
+
+## Dead ends and fixes
+
+- **V2 and V3a (input/output pins on their own die only):**
+  - Outputs that only reach their own die cost a lot (V3a +24% CP).
+  - Inputs on their own die only (V2) gained nothing reliable over 3 seeds and cost about 7–9% WL.
+- **V3b/V3c (choosing which die an output leaves from):**
+  - VPR's packer picks the output pin without timing or knowing which die the sink is on, and the router can't swap outputs that aren't equivalent.
+  - In a toy test V3b put far-leg crossings on the critical path and V3c's express outputs went almost unused.
+  - Held by S (option 3), then dropped because its gain is the same kind as die-aware packing, which was bounded at under 1.5%.
+- **Bundle width:** 2/4/6/10 are all within noise. We keep 4.
+- **VPR crash:** VPR's post-route pin fix-up asserts when a swappable root input pin feeds direct → crossbar. Fixed with a zero-delay `complete` from clb.I0 to half[0].I.
+- **Layered DSP (h1d), from the other person's 2-die DSP:**
+  - Their layout: die 0 has optional input registers + the multiplier, die 1 has optional output registers, with a 1 ns placeholder crossing.
+  - Our port uses our template's multiplier models and delays, `instance_layer_offsets` instead of their parser patch, and a 137 ps crossing.
+  - **The registers are never used in our flow.** Checked locally on spmv and tpu_like.small.ws with LaZagna's yosys script:
+    - No flip-flop follows any multiplier, because the outputs feed adders.
+    - Every flip-flop before a multiplier is driven by a LUT, and VPR always packs those together, so the flip-flop stays in a CLB.
+  - So h1d is "multiplier on die 0, result crosses to die 1". Using the registers would need synthesis to absorb them into the DSP.
+- **V1 detour, found 2026-12-04:**
+  - When a die-1 LUT needs a signal that enters on a die-0 pin, VPR's packer uses a free die-0 LUT as a wire and then the bundle. The CLB-internal step costs about 0.625 ns, against about 0.1 ns normally.
+  - It affects V1, h1, h0 and h1d.
+  - **Fix, v1p/h1p:** the bundle can carry a raw input pin, so the step becomes about 0.26 ns.
+  - Toy test (26×26, CW160): h1 5.44 → h1p 5.28 ns, with no in-CLB crossing left on the critical path.
+- **h1/h0 left the plain CLBs empty:** the packer always picked the 2-die CLB. Fixed with `--balance_block_type_utilization on`, a VPR option rather than an arch change. In the toy test it fills 25 V1 + 25 plain CLBs instead of 37 + 0.
+
+## Decisions (S)
+
+- **2026-12-03:**
+  - Work incrementally, one variant at a time with a small check before any big run.
+  - VPR-only flow.
+  - Crossing delay 549 ps at first; 137 ps used as main from stress part 1 on.
+- **2026-12-04:**
+  - Estimate die-aware packing before building it. The estimate was too small, so we skipped it.
+  - V1 chosen.
+  - Round 4 (hetero layouts) before RTL.
+  - Inter-die input CB sensitivity check approved (as a check only).
+- **2026-12-04, evening:**
+  - RTL and synthesis on hold; the goal is the least-delay, most meaningful 3D design.
+  - **Final pick h1p**, pending Round 4.
+
+## Pending runs
+
+- **Final queue (`queue_final.sh`):**
+  - Seeds 2 and 3 for sb66, pins3d and V1 on all 14 designs.
+  - V1 at 549, 300 and 800 ps on all 14 designs (crossing-delay sweep).
+- **Round 4 (`queue_round4.sh`, link commit d7d25499, 178 runs):**
+  - v1p, h1p, h1, h0, h1d and stage1 on 14 designs.
+  - `_ci` sensitivity for sb66, pins3d and V1.
+  - sb66, stage1, h1 and h1p on the 50×50 grid (13 designs, no dnnweaver).
+
+## Open caveats
+
+- **Free inter-die input CB.** The template's `input_inter_die_switch_name="ipin_cblock"` gives an input fed from the other die the same 106 ps as one fed from its own die. This favors every design whose pins reach both dies, and may explain part of the −10% WL. The `_ci` runs price it at LaZagna's 245 ps `ipin_inter_layer_cblock`.
+- **Mostly single seed.** Seed noise is about ±2.5% CP. Seeds 2–3 are queued for the main configs only.
+- **Nearly empty grid.** The 100×100 grid is about 5% used. The 50×50 runs only cover the final candidates.
+- **Assumed delays:**
+  - Crossbar delay grows with width (Ryu's 1.043/1.023 scale, interpolated).
+  - Bundle select mux 30 ps; v1p bundle mux 50 ps.
+  - Crossing 137 ps.
+- **Area:** h1d's DSPs use both dies. clb2d and V1 keep the stock LUT count per column. Area is not otherwise modelled.
