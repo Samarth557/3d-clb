@@ -16,6 +16,11 @@ Archs (one file each, written to OUT_DIR):
          its own crossbar over its own 40 pins + its own 10 FLE outputs + B bundle wires from
          the other half. Each half picks B of its FLE outputs (B:10 mux) to send up/down.
          Only the bundle wires cross layers inside the CLB. Pins as in split.
+  v1p    v1 whose bundle can also carry a raw input pin of its half (bundle mux over the 10 FLE
+         outputs + 40 input pins, --pin-bundle-mux-ps, default 50 ps, an assumption). In v1 VPR's
+         cluster router reaches a LUT on the other die from a pin on this die by using a free LUT
+         as a wire + the bundle (~0.6 ns at 137 ps); v1p makes that ~0.26 ns.
+  h1p    h1 with the v1p CLB.
   v2     v1, with input pins on their own layer only (no layer_offset). Outputs still reach both.
   v3a    v2, with output pins on their own layer only too. Layers meet only in the 3D switch
          blocks and the bundle.
@@ -63,7 +68,7 @@ XBAR_PIN_PS, XBAR_FB_PS = 95.0, 75.0      # template crossbar delays
 TILE_AREA_10 = 53894                      # template clb tile area (10 FLEs)
 SIDES = ("left", "top", "right", "bottom")
 FROZEN = ("device", "switchlist", "segmentlist", "directlist")
-ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d", "h1", "h0", "stage1", "h1d")
+ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d", "h1", "h0", "stage1", "h1d", "v1p", "h1p")
 
 
 def xbar_delays(n_inputs):
@@ -182,7 +187,7 @@ def clb_split(template, xing):
     </pb_type>'''
 
 
-def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express):
+def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express, pin_bundle_ps=0):
     """Two child 'half' pb_types (one per layer), each with its own crossbar, joined by a bundle."""
     n = N_HALF
     pin_ps, fb_ps = xbar_delays(IN_HALF + n + bundle)
@@ -191,9 +196,16 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express):
         b_ports = (f'\n        <input name="BI" num_pins="{bundle}"/>', f'\n        <output name="BO" num_pins="{bundle}"/>')
         b_in = " half.BI"
         b_delay = f'\n            <delay_constant max="{fb_ps:.4g}e-12" in_port="half.BI" out_port="{f}.in"/>'
-        b_sel = (f'\n          <complete name="bundle_sel" input="{f}.out" output="half.BO">'
-                 f'\n            <delay_constant max="{bundle_mux_ps}e-12" in_port="{f}.out" out_port="half.BO"/>'
-                 '\n          </complete>')
+        if pin_bundle_ps:   # v1p: the bundle mux also sees this half's input pins
+            mux_ps = pin_bundle_ps
+            b_sel = (f'\n          <complete name="bundle_sel" input="{f}.out half.I" output="half.BO">'
+                     f'\n            <delay_constant max="{mux_ps}e-12" in_port="{f}.out" out_port="half.BO"/>'
+                     f'\n            <delay_constant max="{mux_ps}e-12" in_port="half.I" out_port="half.BO"/>'
+                     '\n          </complete>')
+        else:
+            b_sel = (f'\n          <complete name="bundle_sel" input="{f}.out" output="half.BO">'
+                     f'\n            <delay_constant max="{bundle_mux_ps}e-12" in_port="{f}.out" out_port="half.BO"/>'
+                     '\n          </complete>')
     else:  # no bundle: two independent halves sharing one site (control case)
         b_ports, b_in, b_delay, b_sel = ("", ""), "", "", ""
     half = f'''<pb_type name="half" num_pb="2" instance_layer_offsets="0 1">
@@ -462,14 +474,16 @@ def build(template, name, a):
     if name == "split":
         new_tile, new_pb = clb_tile(True, True), clb_split(template, a.xing_ps)
     else:
-        in_reach = name in ("v1", "h1", "h0", "h1d")
-        out_reach = name in ("v1", "v2", "h1", "h0", "h1d")
+        in_reach = name in ("v1", "h1", "h0", "h1d", "v1p", "h1p")
+        out_reach = name in ("v1", "v2", "h1", "h0", "h1d", "v1p", "h1p")
         out_mode = "mux" if name == "v3b" else "direct"
         express = a.express if name == "v3c" else 0
         new_tile = clb_tile(in_reach, out_reach, express)
-        new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express)
+        new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express,
+                            a.pin_bundle_mux_ps if name in ("v1p", "h1p") else 0)
     xml = xml.replace(tile, new_tile).replace(pb, new_pb)
-    xml = hetero(xml, template, name, a.xing_ps) if name in ("h1", "h0", "h1d") else split_layout(xml)
+    kind = "h1" if name == "h1p" else name
+    xml = hetero(xml, template, kind, a.xing_ps) if kind in ("h1", "h0", "h1d") else split_layout(xml)
     for tag in FROZEN:
         if section(xml, tag) != section(template, tag):
             sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")
@@ -484,6 +498,7 @@ def main():
     p.add_argument("--bundle", type=int, default=4)
     p.add_argument("--express", type=int, default=2)
     p.add_argument("--bundle-mux-ps", type=float, default=30.0)
+    p.add_argument("--pin-bundle-mux-ps", type=float, default=50.0)
     p.add_argument("--only", default=",".join(ALL))
     p.add_argument("--suffix", default="", help="added to file names, e.g. _x339")
     a = p.parse_args()

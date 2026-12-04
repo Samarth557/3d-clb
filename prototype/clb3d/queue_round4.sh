@@ -5,6 +5,8 @@
 #   h1     V1 + all DSP/memory on die 1 (2x density) over plain 10-FLE CLBs
 #   h0     control: V1 + hard blocks split over both dies, each over/under a plain CLB
 #   h1d    h1 with the layered DSP (2-die DSP: input regs + multiplier on die 0, output regs on die 1)
+#   v1p    v1 whose bundle can also carry a raw input pin (no LUT-as-wire detour across dies)
+#   h1p    h1 with the v1p CLB
 #   stage1 our Stage 1 hetero arch (stock CLB), rerun on this VPR
 # sb66 and homogeneous v1 come from the final queue. h1/h0 pack with
 # --balance_block_type_utilization on, so the plain CLBs under/over hard blocks get used.
@@ -16,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/1845c9e38aced3526
 export REV=1845c9e38aced35261e1373e3cf5ee2e1683930d
 ITD="attention_layer bwave_like.fixed.small conv_layer conv_layer_hls dnnweaver eltwise_layer reduction_layer robot_rl softmax spmv tpu_like.small.ws"
 VTR="bgm stereovision2 mkDelayWorker32B"
-export XING=137 BUNDLES=4 SEEDS=1 ARCHS="h1 h0 h1d stage1"
+export XING=137 BUNDLES=4 SEEDS=1 ARCHS="v1p h1p h1 h0 h1d stage1"
 DESIGNS="$ITD" bash step1_vm.sh check
 SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
 echo "##### part 2: inter-die input CB sensitivity (_ci)"

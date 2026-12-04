@@ -9,7 +9,7 @@
 # Usage:  bash step1_vm.sh setup    # once: copy LaZagna, patch, build (~1 h)
 #         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
 #         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
-# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c h1 h0 h1d stage1)
+# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c v1p h1 h0 h1d h1p stage1)
 #         BUNDLES="4"  bundle widths for v* archs, e.g. BUNDLES="0 2 6 10"
 #         SEEDS="1"    placement seeds, e.g. SEEDS="1 2 3"
 #         GRID=100     3D grid size (GRID x GRID x 2), smaller = denser
@@ -155,7 +155,7 @@ check() {
           grep -q 'input_inter_die_switch_name="ipin_inter_layer_cblock"' $f || { echo "STOP: INDIE edit failed in $f"; exit 1; }
         fi
         # h1/h0 have two CLB types; without this the packer fills only the 2-die one.
-        vo=""; case $a in h1|h0|h1d) vo=" --balance_block_type_utilization on";; esac
+        vo=""; case $a in h1|h0|h1d|h1p) vo=" --balance_block_type_utilization on";; esac
         for seed in $SEEDS; do
           sd=""; [ "$seed" != 1 ] && sd="_s$seed"
           name=${a}_${DESIGN}_cw$CW$sfx$g$sd
