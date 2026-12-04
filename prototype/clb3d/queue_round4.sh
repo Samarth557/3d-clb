@@ -14,8 +14,8 @@
 # ipin_inter_layer_cblock instead of the free 106 ps ipin_cblock, for sb66 / pins3d / v1 (_ci).
 set -u
 cd ~
-curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/1845c9e38aced35261e1373e3cf5ee2e1683930d/prototype/clb3d/step1_vm.sh -o step1_vm.sh
-export REV=1845c9e38aced35261e1373e3cf5ee2e1683930d
+curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/db5130d15af54cc8c477460b3d38737073b3cb5f/prototype/clb3d/step1_vm.sh -o step1_vm.sh
+export REV=db5130d15af54cc8c477460b3d38737073b3cb5f
 ITD="attention_layer bwave_like.fixed.small conv_layer conv_layer_hls dnnweaver eltwise_layer reduction_layer robot_rl softmax spmv tpu_like.small.ws"
 VTR="bgm stereovision2 mkDelayWorker32B"
 export XING=137 BUNDLES=4 SEEDS=1 ARCHS="v1p h1p h1 h0 h1d stage1"
