@@ -22,7 +22,7 @@ set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
-RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/clb3d/prototype
+RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/${REV:-clb3d}/prototype   # REV=<commit> skips GitHub's cache
 DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}
 mkdir -p $W/logs
 
