@@ -21,4 +21,11 @@ export XING=549 SEEDS=1 ARCHS=v1
 DESIGNS="$ITD" bash step1_vm.sh check
 SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
 
+echo "##### 3: crossing-delay sweep for v1 (where 3D stops paying off): 300 and 800 ps, seed 1, CW300"
+for x in 300 800; do
+  export XING=$x SEEDS=1 ARCHS=v1
+  DESIGNS="$ITD" bash step1_vm.sh check
+  SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
+done
+
 echo "##### ALL DONE $(date)"
