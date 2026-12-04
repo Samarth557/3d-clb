@@ -25,6 +25,15 @@ Archs (one file each, written to OUT_DIR):
          all of this half's FLEs (pays a crossing).
   pins3d Control: the stock 10-FLE CLB and layout, with every CLB pin also reaching the other
          layer (layer_offset="1"). Same pin reach as split/v1, no split CLB. Tiles only.
+Heterogeneous layouts (Round 4). Hard-block counts equal the template's; every DSP/memory pin
+reaches both layers, and under/over each hard block sits "clb2d", the stock 10-FLE CLB on one
+layer with every pin reaching both layers (so LUT capacity per column also equals the template's):
+  h1     v1 CLB; ALL DSP/memory on layer 1 at 2x column density, clb2d under each of them.
+  h0     Control for h1: v1 CLB; the template's DSP/memory columns on layer 0, the same number
+         shifted by 4 columns on layer 1, clb2d on the other layer of each. Hard blocks over
+         logic on both layers, no logic/hard-block layer split.
+  stage1 Our Stage 1 hetero arch on this VPR: stock CLB, outputs and IO inpads reach both
+         layers, layer 0 logic only, all DSP/memory on layer 1 at 2x density.
 
 Delays: template LUT/FF/crossbar delays. Crossbars wider than the stock 50 inputs are slowed
 with Ryu's measured scale for the 60-input split crossbar (1.043 pins / 1.023 feedback),
@@ -48,7 +57,7 @@ XBAR_PIN_PS, XBAR_FB_PS = 95.0, 75.0      # template crossbar delays
 TILE_AREA_10 = 53894                      # template clb tile area (10 FLEs)
 SIDES = ("left", "top", "right", "bottom")
 FROZEN = ("device", "switchlist", "segmentlist", "directlist")
-ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d")
+ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d", "h1", "h0", "stage1")
 
 
 def xbar_delays(n_inputs):
@@ -244,8 +253,85 @@ def split_layout(xml):
     return xml.replace(l1, new)
 
 
+LAYER = '<layer die="{d}">\n        <perimeter type="io" priority="100"/>\n        <corners type="EMPTY" priority="101"/>\n        <fill type="{fill}" priority="10"/>\n{cols}      </layer>'
+
+
+def cols(*specs):
+    return "".join(f'        <col type="{t}" startx="{x}" starty="1" repeatx="{r}" priority="20"/>\n' for t, x, r in specs)
+
+
+def set_layers(xml, l0, l1):
+    new, n = re.subn(r'<layer die="0">.*</layer>', l0 + "\n      " + l1, xml, count=1, flags=re.S)
+    if n != 1:
+        sys.exit("ERROR: layout layers not found")
+    return new
+
+
+def hard_pins_both_layers(xml):
+    for t in ("spram", "complex_dsp"):
+        tile = element(xml, rf'<tile name="{t}"', "tile")
+        new, n = re.subn(r'<loc side="(\w+)">', r'<loc side="\1" layer_offset="1">', tile)
+        if not n:
+            sys.exit(f"ERROR: no <loc> in {t}")
+        xml = xml.replace(tile, new)
+    return xml
+
+
+def add_clb2d(xml, template):
+    """Stock 10-FLE CLB as tile/pb_type "clb2d" (one layer, every pin reaches both layers)."""
+    tile = element(template, r'<tile name="clb"', "tile")
+    tile = re.sub(r'\bclb\b', "clb2d", tile)
+    tile = re.sub(r'<loc side="(\w+)">', r'<loc side="\1" layer_offset="1">', tile)
+    pb = element(template, r'<pb_type name="clb">')
+    pb = pb.replace('<pb_type name="clb">', '<pb_type name="clb2d">', 1)
+    pb = re.sub(r'\bclb\.', "clb2d.", pb)
+    xml = xml.replace("</tiles>", "  " + tile + "\n  </tiles>", 1)
+    return xml.replace("</complexblocklist>", "  " + pb + "\n  </complexblocklist>", 1)
+
+
+def hetero(xml, template, name):
+    xml = hard_pins_both_layers(add_clb2d(xml, template))
+    if name == "h1":
+        l0 = LAYER.format(d=0, fill="clb", cols=cols(("clb2d", 2, 4), ("clb2d", 4, 4)))
+        l1 = LAYER.format(d=1, fill="EMPTY", cols=cols(("complex_dsp", 2, 4), ("spram", 4, 4)))
+    else:  # h0
+        l0 = LAYER.format(d=0, fill="clb", cols=cols(("complex_dsp", 2, 8), ("spram", 4, 8), ("clb2d", 6, 8), ("clb2d", 8, 8)))
+        l1 = LAYER.format(d=1, fill="EMPTY", cols=cols(("complex_dsp", 6, 8), ("spram", 8, 8), ("clb2d", 2, 8), ("clb2d", 4, 8)))
+    return set_layers(xml, l0, l1)
+
+
+def stage1(template):
+    xml = template
+    tile = element(xml, r'<tile name="clb"', "tile")
+    locs = re.findall(r'<loc side="(\w+)">(.*?)</loc>', tile)
+    new_locs = []
+    for side, pins in locs:
+        outs = " ".join(p for p in pins.split() if p.startswith("clb.O"))
+        rest = " ".join(p for p in pins.split() if not p.startswith("clb.O"))
+        new_locs.append(f'<loc side="{side}">{rest}</loc>\n          <loc side="{side}" layer_offset="1">{outs}</loc>')
+    new_tile = tile
+    for (side, pins), new in zip(locs, new_locs):
+        new_tile = new_tile.replace(f'<loc side="{side}">{pins}</loc>', new, 1)
+    xml = xml.replace(tile, new_tile)
+    io = element(xml, r'<tile name="io"', "tile")
+    new_io, n = re.subn(r'<loc side="(\w+)">io\.outpad io\.inpad</loc>',
+                        r'<loc side="\1">io.outpad</loc>\n          <loc side="\1" layer_offset="1">io.inpad</loc>', io)
+    if n != 4:
+        sys.exit("ERROR: stage1: expected 4 io <loc> lines")
+    xml = hard_pins_both_layers(xml.replace(io, new_io))
+    l0 = LAYER.format(d=0, fill="clb", cols="")
+    l1 = LAYER.format(d=1, fill="clb", cols=cols(("complex_dsp", 2, 4), ("spram", 4, 4)))
+    return set_layers(xml, l0, l1)
+
+
 def build(template, name, a):
     xml = template
+    if name == "stage1":
+        xml = stage1(template)
+        for tag in FROZEN:
+            if section(xml, tag) != section(template, tag):
+                sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")
+        return xml
     if name == "pins3d":
         tile = element(xml, r'<tile name="clb"', "tile")
         new_tile, n = re.subn(r'<loc side="(\w+)">', r'<loc side="\1" layer_offset="1">', tile)
@@ -261,14 +347,14 @@ def build(template, name, a):
     if name == "split":
         new_tile, new_pb = clb_tile(True, True), clb_split(template, a.xing_ps)
     else:
-        in_reach = name == "v1"
-        out_reach = name in ("v1", "v2")
+        in_reach = name in ("v1", "h1", "h0")
+        out_reach = name in ("v1", "v2", "h1", "h0")
         out_mode = "mux" if name == "v3b" else "direct"
         express = a.express if name == "v3c" else 0
         new_tile = clb_tile(in_reach, out_reach, express)
         new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express)
     xml = xml.replace(tile, new_tile).replace(pb, new_pb)
-    xml = split_layout(xml)
+    xml = hetero(xml, template, name) if name in ("h1", "h0") else split_layout(xml)
     for tag in FROZEN:
         if section(xml, tag) != section(template, tag):
             sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")

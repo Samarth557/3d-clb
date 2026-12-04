@@ -1,0 +1,17 @@
+#!/bin/bash
+# clb3d Round 4: heterogeneous layouts with V1, before RTL. Run after queue_final.sh finishes:
+#   tmux new -s clb3d 'bash ~/queue_round4.sh 2>&1 | tee ~/clb3d/queue_round4.log'
+# Every step skips runs that already finished, so after a stop just start it again.
+#   h1     V1 + all DSP/memory on die 1 (2x density) over plain 10-FLE CLBs
+#   h0     control: V1 + hard blocks split over both dies, each over/under a plain CLB
+#   stage1 our Stage 1 hetero arch (stock CLB), rerun on this VPR
+# sb66 and homogeneous v1 come from the final queue.
+set -u
+cd ~
+curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/COMMIT/prototype/clb3d/step1_vm.sh -o step1_vm.sh
+ITD="attention_layer bwave_like.fixed.small conv_layer conv_layer_hls dnnweaver eltwise_layer reduction_layer robot_rl softmax spmv tpu_like.small.ws"
+VTR="bgm stereovision2 mkDelayWorker32B"
+export XING=137 BUNDLES=4 SEEDS=1 ARCHS="h1 h0 stage1"
+DESIGNS="$ITD" bash step1_vm.sh check
+SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
+echo "##### ALL DONE $(date)"
