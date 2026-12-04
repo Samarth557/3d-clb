@@ -26,4 +26,10 @@ export ARCHS="sb66 pins3d v1" INDIE=1
 DESIGNS="$ITD" bash step1_vm.sh check
 SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
 
+echo "##### part 3: final candidates on the denser 50x50 grid (dnnweaver does not fit)"
+unset INDIE
+export GRID=50 ARCHS="sb66 stage1 h1 h1p"
+DESIGNS="${ITD/dnnweaver /}" bash step1_vm.sh check
+SET=VTR_benchmarks DESIGNS="$VTR" bash step1_vm.sh check
+
 echo "##### ALL DONE $(date)"
