@@ -8,7 +8,8 @@
 # sb66 and homogeneous v1 come from the final queue.
 set -u
 cd ~
-curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/209389cbb85c2715748ebae9f940aaf8356a6eee/prototype/clb3d/step1_vm.sh -o step1_vm.sh
+curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/9a4c9c3d592a0f1319620d10d6a63ed9b9fb679b/prototype/clb3d/step1_vm.sh -o step1_vm.sh
+export REV=9a4c9c3d592a0f1319620d10d6a63ed9b9fb679b
 ITD="attention_layer bwave_like.fixed.small conv_layer conv_layer_hls dnnweaver eltwise_layer reduction_layer robot_rl softmax spmv tpu_like.small.ws"
 VTR="bgm stereovision2 mkDelayWorker32B"
 export XING=137 BUNDLES=4 SEEDS=1 ARCHS="h1 h0 stage1"
