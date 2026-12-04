@@ -7,8 +7,9 @@ CLB spanning layers (written by the split-3d-clb VPR).
 
 Crossings on Path 1 (the critical path):
   route_x  layer changes in the inter-block routing (pin to wire, wire to wire, wire to pin)
-  clb_x    in-CLB crossings: "intra 'clb' routing" steps slower than --clb-xing-ns / 2
-           (only an in-CLB layer crossing adds that much; normal crossbar steps are < 0.11 ns)
+  clb_x    in-CLB crossings: "intra 'clb' routing" steps of at least 0.99 x --clb-xing-ns
+           (a crossing step is its base delay + the crossing; steps without one are <= 0.11 ns,
+           so this needs a crossing delay above ~0.115 ns)
 Whole design:
   clb_edges  used in-CLB connections that pay the crossing delay (internal_layers.tsv), all nets
   CLBs, LUT/CLB  clusters and LUTs per cluster (packing density)
@@ -16,6 +17,7 @@ Whole design:
              Bundle width B comes from the run name (_b<N>), else 4.
 
 Usage: clb3d_report.py [--clb-xing-ns 0.549] RUN_DIR [RUN_DIR ...]
+       clb3d_report.py --summary RUN_DIR [...]   # mean/min/max CP and mean WL over seeds (_s<N>)
 """
 import re
 import sys
@@ -38,7 +40,7 @@ def crossings(rpt, clb_xing_ns):
         if not m:
             continue
         text, incr = m.group(1), float(m.group(2))
-        if text.startswith("| (intra 'clb'") and incr > clb_xing_ns / 2:
+        if text.startswith("| (intra 'clb'") and incr >= 0.99 * clb_xing_ns:
             clb_x += 1
         if text.startswith(("| (OPIN", "| (IPIN", "| (CHAN")):
             layers = [int(z) for _, _, z in LAYER.findall(text)]
@@ -52,8 +54,38 @@ def crossings(rpt, clb_xing_ns):
     return route_x, clb_x
 
 
+def tsv_edges(tsv, name, xing):
+    """Used in-CLB edges that pay the crossing delay. VPR's audit also lists edges from the
+    CLB's own pins (ids below the root pin count), which it puts on layer 0 whatever their
+    pin_layer, and clock edges; neither pays a crossing, so both are dropped."""
+    root = 101 + (4 if "v3c" in name else 0)   # I0[40] I1[40] O[20] (+X[4]) clk
+    for line in open(tsv):
+        f = line.rstrip("\n").split("\t")
+        if f[0] == "edge" and int(f[3]) >= root and float(f[7]) >= 0.99 * xing * 1e-9:
+            yield f
+
+
+def summary(dirs):
+    groups = {}
+    for d in map(Path, dirs):
+        txt = "\n".join(f.read_text(errors="ignore") for n in ("vpr_stdout.log", "openfpgashell.log", "vpr.out")
+                        for f in sorted(d.rglob(n)))
+        cp = re.findall(r"Final critical path delay \(least slack\): ([\d.]+) ns", txt)
+        wl = re.findall(r"Total wirelength: (\d+)", txt)
+        if "Circuit successfully routed" in txt and cp and wl:
+            groups.setdefault(re.sub(r"_s\d+$", "", d.name), []).append((float(cp[-1]), int(wl[-1])))
+    print(f"{'config (over seeds)':40s} {'n':>2s} {'CP_mean':>8s} {'CP_min':>7s} {'CP_max':>7s} {'WL_mean':>9s}")
+    for name in sorted(groups):
+        v = groups[name]
+        cps = [c for c, _ in v]
+        print(f"{name:40s} {len(v):>2d} {sum(cps) / len(v):8.3f} {min(cps):7.3f} {max(cps):7.3f} "
+              f"{sum(w for _, w in v) / len(v):9.0f}")
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--summary"]:
+        return summary(args[1:])
     xing = 0.549
     if args[:1] == ["--clb-xing-ns"]:
         xing, args = float(args[1]), args[2:]
@@ -71,10 +103,7 @@ def main():
         rpt = next(iter(sorted(d.rglob("report_timing.setup.rpt"))), None)
         rx, cx = crossings(rpt, xing) if rpt and routed == "yes" else ("-", "-")
         tsv = next(iter(sorted(d.rglob("internal_layers.tsv"))), None)
-        # Only edges that pay the crossing delay (VPR's report also lists root-pin edges that
-        # it places on layer 0 by default; those carry no crossing delay).
-        edges = sum(1 for l in open(tsv) if l.startswith("edge\t")
-                    and float(l.split("\t")[7]) >= xing * 1e-9 / 2) if tsv else "-"
+        edges = sum(1 for f in tsv_edges(tsv, d.name, xing)) if tsv else "-"
         clbs = re.findall(r"Netlist clb blocks:\s*(\d+)", txt)
         luts = re.findall(r"^\s*lut6\s*:\s*(\d+)", txt, re.M)
         density = f"{int(luts[-1]) / int(clbs[-1]):.1f}" if clbs and luts and int(clbs[-1]) else "-"
@@ -83,10 +112,8 @@ def main():
             m = re.search(r"_b(\d+)", d.name)
             width = int(m.group(1)) if m else 4
             used = {}
-            for l in open(tsv):
-                f = l.rstrip("\n").split("\t")
-                if f[0] == "edge" and float(f[7]) >= xing * 1e-9 / 2:
-                    used.setdefault((f[1], f[5], f[6]), set()).add(f[4])
+            for f in tsv_edges(tsv, d.name, xing):
+                used.setdefault((f[1], f[5], f[6]), set()).add(f[4])
             nclb = int(clbs[-1]) if clbs else 0
             if width and nclb:
                 sat = f"{100 * sum(len(v) >= width for v in used.values()) / (2 * nclb):.1f}"

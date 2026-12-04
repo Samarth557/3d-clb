@@ -10,12 +10,15 @@
 #         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
 # Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 split v1 v2 v3a v3b v3c)
 #         BUNDLES="4"  bundle widths for v* archs, e.g. BUNDLES="0 2 6 10"
+#         SEEDS="1"    placement seeds, e.g. SEEDS="1 2 3"
+#         GRID=100     3D grid size (GRID x GRID x 2), smaller = denser
+#         bash step1_vm.sh report   # reprint the table only
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/clb3d/prototype
-DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}
+DESIGN=${DESIGN:-spmv}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}
 mkdir -p $W/logs
 
 fetch() {
@@ -64,15 +67,15 @@ EOF
   echo "== setup done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
 }
 
-run() {  # name arch_file
-  name=$1; arch=$2
+run() {  # name arch_file seed
+  name=$1; arch=$2; seed=${3:-1}
   cd $S
   {
     printf 'experiment_name: "%s"\n' "$name"
-    printf 'grid: {width_3d: 100, height_3d: 100, width_2d: 144, height_2d: 144, channel_width: %s}\n' "$CW"
+    printf 'grid: {width_3d: %s, height_3d: %s, width_2d: 144, height_2d: 144, channel_width: %s}\n' "$GRID" "$GRID" "$CW"
     printf 'architectures:\n  - type: 3d_sb\n    arch_file: "%s"\n' "$arch"
     printf 'benchmarks:\n  directory: "{lazagna_root}/benchmarks/ITD_quick"\n  is_verilog: true\n'
-    printf 'seeds:\n  mode: fixed\n  value: 1\n'
+    printf 'seeds:\n  mode: fixed\n  value: %s\n' "$seed"
     printf 'switch_block_3d:\n  connectivity: [0.66]\n  connection_type: ["subset"]\n  switch_name: "3D_SB_switch"\n'
     printf '  segment_name: "3D_SB_connection"\n  input_pattern: []\n  output_pattern: []\n  location_pattern: ["repeated_interval"]\n  grid_csv_path: ""\n'
     printf 'advanced:\n  additional_vpr_options: "--timing_report_detail detailed --timing_report_npaths 1"\n'
@@ -88,6 +91,19 @@ run() {  # name arch_file
   echo "=== $name done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
 }
 
+report() {
+  # One table: every run of this design and channel width so far (all archs, delays, bundles, seeds, grids).
+  echo; echo "===== RESULTS (paste this) ====="
+  python3 $W/clb3d_report.py
+  for d in $(ls -d $W/logs/*_${DESIGN}_cw$CW $W/logs/*_${DESIGN}_cw${CW}_[xbsg]* 2>/dev/null); do
+    [ -d "$d" ] || continue   # skip the .lazagna.log files next to the run folders
+    x=549; case $d in *_x*) x=${d##*_x}; x=${x%%_*};; esac
+    python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($x/1000)") $d | tail -1
+  done
+  echo
+  python3 $W/clb3d_report.py --summary $(for d in $W/logs/*_${DESIGN}_cw$CW $W/logs/*_${DESIGN}_cw${CW}_[xbsg]*; do [ -d "$d" ] && echo $d; done)
+}
+
 check() {
   [ -x $S/OpenFPGA/build/openfpga/openfpga ] || { echo "STOP: run 'bash step1_vm.sh setup' first"; exit 1; }
   fetch
@@ -97,31 +113,31 @@ check() {
   T=$S/arch_files/templates/dsp_bram
   mkdir -p $T/clb3d
   rm -f $S/arch_files/clb3d_*.xml   # LaZagna caches sized archs by file name
+  # Defaults (549 ps, 4-wire bundle, seed 1, 100x100 grid) keep the old names; anything else
+  # gets its own arch files and log folders (_x<ps> _b<wires> _g<grid> _s<seed>).
+  g=""; [ "$GRID" != 100 ] && g="_g$GRID"
   for a in $ARCHS; do
-    if [ "$a" = sb66 ]; then
-      cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
-      run sb66_${DESIGN}_cw$CW "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_sb66.xml"
-    else
-      # Defaults (549 ps, 4-wire bundle) keep the old names; other values get their own files and logs.
-      bl=$BUNDLES; [ "$a" = split ] && bl=4
-      for b in $bl; do
-        sfx=""; [ "$XING" != 549 ] && sfx="_x$XING"; [ "$b" != 4 ] && sfx="${sfx}_b$b"
+    bl=$BUNDLES; { [ "$a" = split ] || [ "$a" = sb66 ]; } && bl=4
+    for b in $bl; do
+      sfx=""
+      if [ "$a" = sb66 ]; then
+        cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66.xml
+      else
+        [ "$XING" != 549 ] && sfx="_x$XING"; [ "$b" != 4 ] && sfx="${sfx}_b$b"
         python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --bundle $b --suffix "$sfx"
-        run ${a}_${DESIGN}_cw$CW$sfx "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml"
+      fi
+      for seed in $SEEDS; do
+        sd=""; [ "$seed" != 1 ] && sd="_s$seed"
+        run ${a}_${DESIGN}_cw$CW$sfx$g$sd "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml" $seed
       done
-    fi
+    done
   done
-  echo; echo "===== RESULTS (paste this) ====="
-  python3 $W/clb3d_report.py
-  for d in $(ls -d $W/logs/*_${DESIGN}_cw$CW $W/logs/*_${DESIGN}_cw${CW}_[xb]* 2>/dev/null); do
-    x=549; case $d in *_x*) x=${d##*_x}; x=${x%%_*};; esac
-    python3 $W/clb3d_report.py --clb-xing-ns $(python3 -c "print($x/1000)") $d | tail -1
-  done
-  grep -h "Netlist clb blocks\|Device Utilization" $W/logs/*_${DESIGN}_cw$CW/openfpgashell.log 2>/dev/null | head -4
+  report
 }
 
 case "$1" in
   setup) setup ;;
   check) check ;;
+  report) fetch; report ;;
   *) echo "usage: bash step1_vm.sh setup|check"; exit 1 ;;
 esac
