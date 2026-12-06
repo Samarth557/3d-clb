@@ -286,3 +286,22 @@ h1p vs stage1 CP, 100×100, seed 1:
   - The die-change steps cost 3.07 ns, 16.5% of CP, against 0 for stage1.
   - h1p's robot_rl and bwave paths cross twice where stage1's cross once.
 - This matches the local result: paired clusters make paths zigzag between dies.
+
+## 3D-CLB-only fabrics (2026-12-06, after S: "no 2D CLBs in the design")
+Local runs on 50×50, CW300, 137 ps: 5 designs (bgm, robot_rl, softmax, spmv, stereovision2) × 3 seeds, paired by seed. Results are against stage1.
+
+| config | CP (95% CI) | WL | what it is |
+|---|---|---|---|
+| **h3d** | **−2.7% (±1.7)** | **−7.6%** | v1p 3D CLB everywhere; layered DSP (multiplier on die 0, output registers on die 1); 2-die memory tile (address/data-in pins on die 0, data-out on die 1); no 2D CLB |
+| h1p | +0.5% (±2.0) | −6.5% | v1p + DSP/mem on die 1 over the 2D clb2d |
+| h1f | +0.4% | −6.4% | h1p + mirrored "flip" tiles on alternating columns (the placer picks die orientation): no effect |
+| h1x | +7.4% | −7.0% | h1p + dual-die output pins (equivalent): routing shrinks, but the router can't see the far-pin crossing |
+
+- h3d vs h1p: −3.2% CP. h3d vs sb66: −13.9% CP, −13.0% WL.
+- Per design, h3d vs stage1: bgm −4.6%, robot_rl −1.9%, softmax −5.8%, spmv +2.0%, stereovision2 −2.8%.
+- **Why h3d works where h1p didn't:**
+  - It has one CLB type, so there's no clb2d and no balance-flag split.
+  - Every tile is 3D, so the placer sees one uniform logic grid.
+  - The hard-block columns are every 8th column, which leaves more contiguous logic.
+- **Trade-off:** h3d has the template's LUT capacity, but half its hard-block sites, because each hard block now uses both dies. All 14 VM designs fit at 100×100.
+- **VM confirmation:** `queue_stack.sh` (commit 9c10db0e) runs h3d vs stage1 with 3 seeds, then `_ci`, then h1p seeds and the s1in control, then 50×50.
