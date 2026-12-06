@@ -9,7 +9,7 @@
 # Usage:  bash step1_vm.sh setup    # once: copy LaZagna, patch, build (~1 h)
 #         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
 #         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
-# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c v1p h1 h0 h1d h1p stage1 s1in s1t)
+# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c v1p h1 h0 h1d h1p h3d stage1 s1in s1t)
 #         BUNDLES="4"  bundle widths for v* archs, e.g. BUNDLES="0 2 6 10"
 #         SEEDS="1"    placement seeds, e.g. SEEDS="1 2 3"
 #         GRID=100     3D grid size (GRID x GRID x 2), smaller = denser
