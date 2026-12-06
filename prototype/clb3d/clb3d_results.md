@@ -258,3 +258,31 @@ With the inter-die input CB priced (`_ci`, 4 designs, 2 seeds, vs stage1_ci):
 **Caveats:**
 - Locally, sb66 is +13% CP against stage1, against about +2.4% on the VM. My synthesis (yosys 0.33) and grid differ from the VM's. So only the comparisons among the hetero configs carry over.
 - `queue_stack.sh` (commit 57d5d460) runs s1in and the `_ci` runs on all 14 designs on the VM.
+
+### VM per-design check (S's paste, 2026-12-06): where h1p loses against stage1
+h1p vs stage1 CP, 100×100, seed 1:
+
+| design | h1p vs stage1 |
+|---|---|
+| reduction_layer | +11.9% |
+| softmax | +10.0% |
+| stereovision2 | +9.5% |
+| dnnweaver | +8.0% |
+| conv_layer_hls | +6.8% |
+| spmv | +5.1% |
+| mkDelayWorker32B | +2.0% |
+| attention_layer | +1.9% |
+| robot_rl | +1.4% |
+| tpu_like.small.ws | 0% |
+| bwave_like.fixed.small | −1.5% |
+| conv_layer | −1.8% |
+| eltwise_layer | −4.0% |
+
+- The mean is +3.8%. At 50×50 it is +3.3%.
+- **The four DSP-critical designs (bwave, robot_rl, tpu, stereovision2) mostly keep stage1's gain.** stereovision2 is the exception.
+- **The loss sits in logic-only designs.** It is not a lost hard-block gain: it is a penalty on logic paths that the fused 3D CLB brings.
+- **CP breakdown, stereovision2:**
+  - h1p has 8 wire die changes + 2 input-CB die changes + 1 in-CLB crossing on its critical path. stage1 has 0.
+  - The die-change steps cost 3.07 ns, 16.5% of CP, against 0 for stage1.
+  - h1p's robot_rl and bwave paths cross twice where stage1's cross once.
+- This matches the local result: paired clusters make paths zigzag between dies.
