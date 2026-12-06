@@ -177,3 +177,84 @@ Mean % of CP:
   - Bundle select mux 30 ps; v1p bundle mux 50 ps.
   - Crossing 137 ps.
 - **Area:** h1d's DSPs use both dies. clb2d and V1 keep the stock LUT count per column. Area is not otherwise modelled.
+
+## Final queue results (2026-12-05): 14 designs, 3 seeds, CW300, geomean vs stock 3D SB66
+| config | CP | WL |
+|---|---|---|
+| sb66 (stock) | 10.484 ns | 250,071 |
+| pins3d (stock CLB, pins on both dies) | -0.2% | -8.9% |
+| split @137ps | -1.0% | -10.7% |
+| V1 @137ps | -0.9% | -10.6% |
+| V1 b0 (no bundle) @137ps | +1.8% | -8.2% |
+| V1 @300ps | +0.3% | -10.2% |
+| V1 @549ps | +5.9% | -10.9% |
+| V1 @800ps | +11.5% | -10.3% |
+
+Takeaways:
+- ~9% of the wire saving comes from pins reaching both dies (pins3d); the split CLB adds only ~1.7% WL and ~0.7% CP on top (within seed noise, ~2.5%).
+- V1 ties stock on delay at 137ps; break-even crossing delay ~250-300ps; delay degrades linearly above that (+11.5% at 800ps). Wire saving is independent of crossing delay.
+- The 4-wire bundle helps at 137ps (b0 is 2.7% slower than b4).
+
+## Round 4 (done 2026-12-06): 14 designs, CW300, 137 ps, seed 1 (sb66/pins3d/split/v1 = 3 seeds), vs sb66
+| config | CP | WL |
+|---|---|---|
+| stage1 (2D CLB, DSP/mem die 1) | -2.4% | -5.0% |
+| split@137 | -1.0% | -10.7% |
+| v1@137 | -0.9% | -10.6% |
+| pins3d | -0.2% | -8.9% |
+| v1p@137 | +0.2% | -10.0% |
+| h1d | +0.0% | -7.3% |
+| h0 | +0.4% | -5.8% |
+| h1 | +0.6% | -10.1% |
+| h1p | +1.1% | -10.2% |
+GRID=50 (12 designs, conv_layer_hls failed all): stage1 -2.2%/-5.9%, h1 +0.4%/-10.6%, h1p +1.0%/-10.6%.
+_ci (inter-die input CB paid, vs sb66_ci): pins3d +1.4%/-8.7%, v1 -0.2%/-9.6%. Free-input-CB bias is small.
+Read: 3D CLB gives ~10% wire, ~0 delay. Hard blocks on die 1 give ~2% delay only with 2D CLBs; combining with 3D CLB (h1p) loses it. v1p (honest LUT path) +0.2% vs v1 -0.9%: part of V1's edge was the LUT-wire flaw.
+
+## Why the 3D CLB and the hard-block layer don't stack (2026-12-06)
+
+**Question:** stage1 (2D CLB, DSP/mem on die 1) is −2.4% CP, and the 3D CLB is about −10% WL. h1p combines them but lands at +1.1% CP. Why?
+
+**Layout fact:** the template's DSP and memory are 1×1 tiles. So stage1 and h1p put LUTs in exactly the same places: die 0 is all logic, and die 1 has logic on the odd columns with DSP/memory on the even columns. Only three things differ:
+1. **Pairing:** h1p fuses each stacked pair of CLBs on the odd columns into one 20-LE v1p cluster.
+2. **Two CLB types:** the die-0 cell under each hard block is a separate type (clb2d), filled through `--balance_block_type_utilization`, which splits clusters 1:1 by count.
+3. **Pin reach:** h1p's CLB inputs also reach the other die. stage1's don't.
+
+**One variant per cause** (`make_clb3d_archs.py`; tiles and layout only):
+- `s1in`: stage1 with every CLB pin reaching both dies.
+- `s1t`: s1in plus the clb2d type under the hard blocks.
+- `h1n`: the h1p arch packed without the balance flag, which leaves clb2d empty, so this is pairing only. A version with EMPTY under the hard blocks (h1e) segfaults in VPR's initial placement.
+
+**Local runs:** the split VPR built in the Claude container, the LaZagna 3D SB 66% flow, and yosys 0.33.
+- 50×50, CW300, 137 ps.
+- 5 designs (robot_rl, stereovision2, spmv, softmax, bgm), 3 seeds.
+- Comparisons are paired by seed.
+
+| vs stage1 | CP | 95% CI | WL |
+|---|---|---|---|
+| s1in (pin reach) | −1.7% | ±1.2 | −10.9% |
+| s1t (+ second CLB type) | −0.3% | ±1.8 | −7.6% |
+| h1p | +0.5% | ±2.0 | −6.5% |
+| h1n (pairing only) | +2.2% | ±2.4 | −2.8% |
+| h1p vs s1t (pairing alone) | +0.8% | ±2.5 | +1.2% |
+
+With the inter-die input CB priced (`_ci`, 4 designs, 2 seeds, vs stage1_ci):
+
+| config | CP | 95% CI | WL |
+|---|---|---|---|
+| s1in_ci | +0.8% | ±2.6 | −7.7% |
+| h1p_ci | +3.3% | ±4.0 | −6.4% |
+| h1n_ci | +4.7% | ±5.4 | −2.8% |
+
+**Answer:**
+- **The 3D CLB's wire saving comes from pin reach, not from splitting the CLB.** The VM's pins3d result showed this (−8.9% of V1's −10.6%). Pin reach does stack with the hard-block layer: s1in is −11% WL against stage1.
+- **Pairing costs delay and saves almost no wire in the hetero fabric.** h1n is +2.2% CP, and h1p vs s1t is +0.8% CP and +1.2% WL.
+- Pairing makes the packer decide, before placement, which 20 LUTs share a 2-die site. It also locks each die-1 CLB beside a hard block to a die-0 half. In-CLB crossings show up on the critical path (h1n robot_rl: 2 crossings, 0.55 ns).
+- **The second CLB type costs a little more** (s1t vs s1in: +1.5% CP, +3.7% WL; the CP part is within noise).
+- **The free inter-die input CB flatters every pins-on-both-dies design.** s1in's CP edge is mostly that: priced, s1in ties stage1 at +0.8%. Its WL saving survives at −7.7%. h1p gets worse when priced (+3.3%).
+
+**Design that stacks: s1in.** It is 2D CLBs on both dies, all DSP/memory on die 1 at 2× density, and every CLB and hard-block pin reaching both dies. It keeps stage1's delay and adds a 8–11% wire saving. The useful "3D" part is the CLB's pin interface (a vertical connection box), not split logic.
+
+**Caveats:**
+- Locally, sb66 is +13% CP against stage1, against about +2.4% on the VM. My synthesis (yosys 0.33) and grid differ from the VM's. So only the comparisons among the hetero configs carry over.
+- `queue_stack.sh` (commit 57d5d460) runs s1in and the `_ci` runs on all 14 designs on the VM.
