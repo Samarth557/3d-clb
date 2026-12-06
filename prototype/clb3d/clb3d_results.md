@@ -253,7 +253,7 @@ With the inter-die input CB priced (`_ci`, 4 designs, 2 seeds, vs stage1_ci):
 - **The second CLB type costs a little more** (s1t vs s1in: +1.5% CP, +3.7% WL; the CP part is within noise).
 - **The free inter-die input CB flatters every pins-on-both-dies design.** s1in's CP edge is mostly that: priced, s1in ties stage1 at +0.8%. Its WL saving survives at −7.7%. h1p gets worse when priced (+3.3%).
 
-**Design that stacks: s1in.** It is 2D CLBs on both dies, all DSP/memory on die 1 at 2× density, and every CLB and hard-block pin reaching both dies. It keeps stage1's delay and adds a 8–11% wire saving. The useful "3D" part is the CLB's pin interface (a vertical connection box), not split logic.
+**Design that stacks: s1in.** It is 2D CLBs on both dies, all DSP/memory on die 1 at 2× density, and every CLB and hard-block pin reaching both dies. It keeps stage1's delay and adds an 8–11% wire saving. The useful "3D" part is the CLB's pin interface (a vertical connection box), not split logic.
 
 **Caveats:**
 - Locally, sb66 is +13% CP against stage1, against about +2.4% on the VM. My synthesis (yosys 0.33) and grid differ from the VM's. So only the comparisons among the hetero configs carry over.
