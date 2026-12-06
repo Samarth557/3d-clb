@@ -9,7 +9,7 @@
 # Usage:  bash step1_vm.sh setup    # once: copy LaZagna, patch, build (~1 h)
 #         bash step1_vm.sh check    # the two spmv runs (~1-2 h), then the result table
 #         ARCHS=v1 bash step1_vm.sh check   # later steps: just the new variant (table shows all runs so far)
-# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c v1p h1 h0 h1d h1p stage1)
+# Env:    DESIGN=spmv  CW=300  XING=549  ARCHS="sb66 split"  (any of sb66 pins3d split v1 v2 v3a v3b v3c v1p h1 h0 h1d h1p stage1 s1in s1t)
 #         BUNDLES="4"  bundle widths for v* archs, e.g. BUNDLES="0 2 6 10"
 #         SEEDS="1"    placement seeds, e.g. SEEDS="1 2 3"
 #         GRID=100     3D grid size (GRID x GRID x 2), smaller = denser
@@ -137,7 +137,7 @@ check() {
     if [ -z "$f" ]; then echo "SKIP: $DESIGN.v not found under $SRC/benchmarks/$SET"; continue; fi
     rm -rf $S/benchmarks/$SET && mkdir -p $S/benchmarks/$SET && cp "$f" $S/benchmarks/$SET/
     for a in $ARCHS; do
-      bl=$BUNDLES; case $a in split|sb66|pins3d|stage1) bl=4;; esac
+      bl=$BUNDLES; case $a in split|sb66|pins3d|stage1|s1in|s1t) bl=4;; esac
       for b in $bl; do
         sfx=""
         if [ "$a" = sb66 ]; then
@@ -145,7 +145,7 @@ check() {
           cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66$sfx.xml
         else
           # pins3d and stage1 have no in-CLB crossing, so its runs don't depend on XING.
-          [ "$XING" != 549 ] && [ "$a" != pins3d ] && [ "$a" != stage1 ] && sfx="_x$XING"; [ "$b" != 4 ] && sfx="${sfx}_b$b"
+          case $a in pins3d|stage1|s1in|s1t) ;; *) [ "$XING" != 549 ] && sfx="_x$XING";; esac; [ "$b" != 4 ] && sfx="${sfx}_b$b"
           python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --bundle $b --suffix "$sfx" > /dev/null
         fi
         if [ "$INDIE" = 1 ]; then
@@ -155,7 +155,7 @@ check() {
           grep -q 'input_inter_die_switch_name="ipin_inter_layer_cblock"' $f || { echo "STOP: INDIE edit failed in $f"; exit 1; }
         fi
         # h1/h0 have two CLB types; without this the packer fills only the 2-die one.
-        vo=""; case $a in h1|h0|h1d|h1p) vo=" --balance_block_type_utilization on";; esac
+        vo=""; case $a in h1|h0|h1d|h1p|s1t) vo=" --balance_block_type_utilization on";; esac
         for seed in $SEEDS; do
           sd=""; [ "$seed" != 1 ] && sd="_s$seed"
           name=${a}_${DESIGN}_cw$CW$sfx$g$sd
