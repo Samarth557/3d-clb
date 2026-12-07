@@ -305,3 +305,20 @@ Local runs on 50×50, CW300, 137 ps: 5 designs (bgm, robot_rl, softmax, spmv, st
   - The hard-block columns are every 8th column, which leaves more contiguous logic.
 - **Trade-off:** h3d has the template's LUT capacity, but half its hard-block sites, because each hard block now uses both dies. All 14 VM designs fit at 100×100.
 - **VM confirmation:** `queue_stack.sh` (commit 9c10db0e) runs h3d vs stage1 with 3 seeds, then `_ci`, then h1p seeds and the s1in control, then 50×50.
+
+### VM confirmation (queue_stack.sh, 2026-12-07): 14 designs, 100×100, CW300, 137 ps, 3 seeds, paired by seed
+| comparison | CP (95% CI) | WL |
+|---|---|---|
+| stage1 vs sb66 | −1.5% (±1.4) | −5.4% |
+| **h3d vs stage1** | **+1.8% (±1.9)** | −3.9% |
+| h1p vs stage1 | +2.3% (±2.0) | −5.0% |
+| s1in vs stage1 (1 seed) | +1.4% (±1.8) | −7.0% |
+| h3d vs h1p | −0.5% (±1.7) | +1.2% |
+| **h3d vs sb66** | **+0.3% (±2.2)** | **−9.1%** |
+| h3d_ci vs stage1_ci | +2.8% (±3.0) | −4.4% |
+| h3d vs stage1, 50×50 | +2.1% (±3.1) | −5.9% |
+| h3d vs sb66, 50×50 | 0.0% (±2.5) | −11.1% |
+
+- **The local −2.7% did not hold over 14 designs.** h3d loses on softmax (+12.9%), attention_layer (+11.1%) and dnnweaver (+10.6%), large logic-heavy designs that weren't in the local set. It wins on robot_rl (−5.4%), bwave (−2.9%) and tpu (−1.9%).
+- **stage1's own delay gain is small** (−1.5% ±1.4). Every 3D-CLB fabric sits within about 2% of stage1, which is inside the noise.
+- **Net result:** the all-3D fabric (h3d) matches stock 3D delay (+0.3%) and saves 9–11% wire. The 3D CLB adds wire saving, not delay saving.
