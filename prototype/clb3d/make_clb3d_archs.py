@@ -218,9 +218,25 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express, pin_bun
                      '\n          </complete>')
     else:  # no bundle: two independent halves sharing one site (control case)
         b_ports, b_in, b_delay, b_sel = ("", ""), "", "", ""
+    arith = 'name="cin"' in element(template, r'<pb_type name="fle" num_pb="10">')
+    c_ports = c_ic = ""
+    if arith:  # carry chain (add_arith.py template): 10 bits per half, continued across the dies
+        c_ports = ('\n        <input name="cin" num_pins="1"/>', '\n        <output name="cout" num_pins="1"/>')
+        c_ic = f'''
+          <direct name="carry_link" input="fle[{n - 2}:0].cout" output="fle[{n - 1}:1].cin">
+            <pack_pattern name="chain" in_port="fle[{n - 2}:0].cout" out_port="fle[{n - 1}:1].cin"/>
+          </direct>
+          <direct name="carry_in" input="half.cin" output="fle[0:0].cin">
+            <pack_pattern name="chain" in_port="half.cin" out_port="fle[0:0].cin"/>
+          </direct>
+          <direct name="carry_out" input="fle[{n - 1}:{n - 1}].cout" output="half.cout">
+            <pack_pattern name="chain" in_port="fle[{n - 1}:{n - 1}].cout" out_port="half.cout"/>
+          </direct>'''
+    else:
+        c_ports = ("", "")
     half = f'''<pb_type name="half" num_pb="2" instance_layer_offsets="0 1">
-        <input name="I" num_pins="{IN_HALF}"/>{b_ports[0]}
-        <output name="O" num_pins="{n}"/>{b_ports[1]}
+        <input name="I" num_pins="{IN_HALF}"/>{b_ports[0]}{c_ports[0]}
+        <output name="O" num_pins="{n}"/>{b_ports[1]}{c_ports[1]}
         <clock name="clk" num_pins="1"/>
         {fle_block(template, n)}
         <interconnect>
@@ -230,7 +246,7 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express, pin_bun
           </complete>{b_sel}
           <complete name="clks" input="half.clk" output="{f}.clk">
           </complete>
-          <direct name="outs" input="{f}.out" output="half.O"/>
+          <direct name="outs" input="{f}.out" output="half.O"/>{c_ic}
         </interconnect>
       </pb_type>'''
     x = f"{xing}e-12"
@@ -244,6 +260,17 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express, pin_bun
           '<complete name="clks" input="clb.clk" output="half[1:0].clk">\n        </complete>']
     if bundle == 0:
         ic = [l for l in ic if "bundle" not in l]
+    if arith:  # the chain enters half 0 (die 0) from clb.cin and leaves half 1 (die 1) at clb.cout
+        ic.append('''<direct name="carry_in" input="clb.cin" output="half[0].cin">
+          <pack_pattern name="chain" in_port="clb.cin" out_port="half[0].cin"/>
+        </direct>''')
+        ic.append('''<direct name="carry_out" input="half[1].cout" output="clb.cout">
+          <pack_pattern name="chain" in_port="half[1].cout" out_port="clb.cout"/>
+        </direct>''')
+    if arith:  # the chain climbs from half 0 (die 0) into half 1 (die 1): one die crossing
+        ic.append(f'''<direct name="carry_up" input="half[0].cout" output="half[1].cin" layer_crossing_delay="{x}">
+          <pack_pattern name="chain" in_port="half[0].cout" out_port="half[1].cin"/>
+        </direct>''')
     if out_mode == "mux":
         for k in range(n):
             ic.append(f'<mux name="om0_{k}" input="half[0].O[{k}] half[1].O[{k}]" output="clb.O[{k}]" layer_crossing_delay="{x}"/>')
@@ -258,10 +285,11 @@ def clb_halves(template, xing, bundle, bundle_mux_ps, out_mode, express, pin_bun
         ic.append(f'<complete name="express0" input="half[0].O" output="clb.X[{express - 1}:0]" layer_crossing_delay="{x}"/>')
         ic.append(f'<complete name="express1" input="half[1].O" output="clb.X[{2 * express - 1}:{express}]" layer_crossing_delay="{x}"/>')
     body = "\n        ".join(ic)
+    cports = '\n      <input name="cin" num_pins="1"/>\n      <output name="cout" num_pins="1"/>' if arith else ""
     return f'''<pb_type name="clb">
       <input name="I0" num_pins="{IN_HALF}" equivalent="full"/>
       <input name="I1" num_pins="{IN_HALF}" equivalent="full"/>
-      <output name="O" num_pins="{2 * n}" equivalent="none"/>{xport}
+      <output name="O" num_pins="{2 * n}" equivalent="none"/>{xport}{cports}
       <clock name="clk" num_pins="1"/>
       <!-- clb3d: split crossbar per layer + {bundle}-wire feedback bundle each way, outputs={out_mode}, express={express} -->
       {half}
@@ -528,6 +556,14 @@ def build(template, name, a):
         new_tile = clb_tile(in_reach, out_reach, express)
         new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express,
                             a.pin_bundle_mux_ps if name in ("v1p", "h1p", "h1e", "h3d") else 0)
+        if 'name="cin"' in new_pb.split("<pb_type name=\"half\"")[0]:   # arith: carry pins on the tile
+            new_tile = new_tile.replace('<clock name="clk" num_pins="1"/>\n        <fc',
+                                        '<input name="cin" num_pins="1"/>\n        <output name="cout" num_pins="1"/>\n'
+                                        '        <clock name="clk" num_pins="1"/>\n        <fc', 1)
+            # cin joins the die-0 bottom input group, cout the die-1 top group (one <loc> per side/layer/reach)
+            new_tile = re.sub(r'(<loc side="bottom" pin_layer="0"[^>]*>[^<]*clb\.I0[^<]*)</loc>', r'\1 clb.cin</loc>', new_tile, count=1)
+            new_tile = re.sub(r'(<loc side="top" pin_layer="1"[^>]*>[^<]*clb\.O[^<]*)</loc>', r'\1 clb.cout</loc>', new_tile, count=1)
+            assert "clb.cin" in new_tile and "clb.cout" in new_tile, "carry pins not placed"
     xml = xml.replace(tile, new_tile).replace(pb, new_pb)
     kind = "h1" if name == "h1p" else name
     xml = hetero(xml, template, kind, a.xing_ps) if kind in ("h1", "h0", "h1d", "h1e", "h3d") else split_layout(xml)
