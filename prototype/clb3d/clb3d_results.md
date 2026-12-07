@@ -322,3 +322,26 @@ Local runs on 50×50, CW300, 137 ps: 5 designs (bgm, robot_rl, softmax, spmv, st
 - **The local −2.7% did not hold over 14 designs.** h3d loses on softmax (+12.9%), attention_layer (+11.1%) and dnnweaver (+10.6%), large logic-heavy designs that weren't in the local set. It wins on robot_rl (−5.4%), bwave (−2.9%) and tpu (−1.9%).
 - **stage1's own delay gain is small** (−1.5% ±1.4). Every 3D-CLB fabric sits within about 2% of stage1, which is inside the noise.
 - **Net result:** the all-3D fabric (h3d) matches stock 3D delay (+0.3%) and saves 9–11% wire. The 3D CLB adds wire saving, not delay saving.
+
+## 3D arithmetic CLB (2026-12-07, local)
+
+Hard adder per logic element (VTR k6_frac_N10_frac_chain arithmetic mode, 40 nm delays) + carry chain: 10 bits per 2D CLB, 20 bits per 3D CLB (die 0 half -> die 1 half via `carry_up`, 137 ps). Synthesis: LaZagna yosys.ys + `alumacc; maccmap; techmap -map alu_chain.v` before the generic techmap (the stock script lowers adders to gates before alumacc). Control archs (`*c`): directlist clb.cout -> clb.cin one tile up, zero delay, unbounded chains; the 3D CLB pays 2 crossings per CLB. Write-up: https://claude.ai/artifact/QgNYxatvbDvczasqx9vJkG
+
+Toy t2 (48-bit adds, 20x20, CW100, 1 seed): sb66a 12.17, stage1a 10.14, h3da 6.80 ns; with CLB-to-CLB carry 7.55 / 6.81 / 6.32.
+
+Local screen (robot_rl, softmax, spmv, stereovision2, bgm; 50x50, CW300, 3 seeds), mean CP ns:
+
+| Design | stage1 | h3d | stage1a | h3da | stage1ac | h3dac |
+| --- | --- | --- | --- | --- | --- | --- |
+| bgm | 20.02 | 19.11 | 25.58 | 24.33 | 25.23 | 21.65 |
+| robot_rl | 11.07 | 10.87 | 13.12 | 10.17 | 12.17 | 9.98 |
+| softmax | 7.56 | 7.13 | 12.27 | 10.96 | 11.08 | 11.27 |
+| spmv | 5.72 | 5.84 | 6.14 | 5.92 | 6.07 | 5.89 |
+| stereovision2 | 16.39 | 15.92 | 13.79 | 12.37 | 12.43 | 11.09 |
+| geomean CP vs stage1 | 0 | -2.7% | +17.2% | +4.8% | +10.3% | +0.2% |
+| geomean WL vs stage1 | 0 | -7.6% | +5.0% | -4.6% | +4.0% | -4.5% |
+
+- 3D CLB vs 2D CLB with the same adder flow: h3da vs stage1a -10.6%, h3dac vs stage1ac -9.1% (holds with the fairness control).
+- The adder flow is slower overall: the stock flow's generic techmap builds $alu as parallel-prefix ($lcu) LUT trees, not ripple. Chains win only on long plain adds (t2, stereovision2). softmax: stock CP 9 LUTs; adder flow 11 LUTs + 28 adder cells (FP compare through two 12-bit chains).
+- sb66a +12.1% vs stage1a, sb66ac +0.5%.
+- Next: chain only wide adders (MINW sweep 16/24/32), comparators stay LUT trees.
