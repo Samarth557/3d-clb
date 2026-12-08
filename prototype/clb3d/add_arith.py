@@ -19,7 +19,7 @@ Usage: add_arith.py TEMPLATE.xml OUT.xml
 """
 import sys
 
-ADDER_MODEL = '''    <model name="adder">
+ADDER_MODEL = '''    <model name="clb3d_adder">
       <input_ports>
         <port name="a" combinational_sink_ports="sumout cout"/>
         <port name="b" combinational_sink_ports="sumout cout"/>
@@ -50,7 +50,7 @@ ARITH_MODE = '''        <!-- arithmetic mode (carry chain), after VTR k6_frac_N1
                 195e-12
               </delay_matrix>
             </pb_type>
-            <pb_type name="adder" blif_model=".subckt adder" num_pb="1">
+            <pb_type name="adder" blif_model=".subckt clb3d_adder" num_pb="1">
               <input name="a" num_pins="1"/>
               <input name="b" num_pins="1"/>
               <input name="cin" num_pins="1"/>

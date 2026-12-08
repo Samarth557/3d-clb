@@ -21,9 +21,13 @@ module _80_alu_chain (A, B, CI, BI, X, Y, CO);
   localparam CI_ZERO = _TECHMAP_CONSTMSK_CI_ && !_TECHMAP_CONSTVAL_CI_;
   wire _TECHMAP_FAIL_ = Y_WIDTH < `MINW;         // short adders stay in LUTs
   wire [Y_WIDTH-1:0] AA, BB;
-  \$pos #(.A_SIGNED(A_SIGNED), .A_WIDTH(A_WIDTH), .Y_WIDTH(Y_WIDTH)) pa (.A(A), .Y(AA));
   wire [Y_WIDTH-1:0] B0;
-  \$pos #(.A_SIGNED(B_SIGNED), .A_WIDTH(B_WIDTH), .Y_WIDTH(Y_WIDTH)) pb (.A(B), .Y(B0));
+  // extend (sign or zero) or cut A and B to Y_WIDTH; plain Verilog, no internal $pos cell
+  // (yosys 0.45 rejects a $pos made here when A is wider than Y)
+  generate
+    if (A_SIGNED) begin : sa assign AA = $signed(A); end else begin : ua assign AA = A; end
+    if (B_SIGNED) begin : sb assign B0 = $signed(B); end else begin : ub assign B0 = B; end
+  endgenerate
   assign BB = BI ? ~B0 : B0;
   assign X = AA ^ BB;
   wire [NSEG:0] segc;                            // carry between segments (through routing)
@@ -37,15 +41,15 @@ module _80_alu_chain (A, B, CI, BI, X, Y, CO);
     if (s == 0 && CI_ZERO) begin : noinj
       assign k[0] = 1'b0;
     end else begin : inj
-      adder injector (.a(segc[s]), .b(segc[s]), .cin(1'b0), .cout(k[0]));
+      clb3d_adder injector (.a(segc[s]), .b(segc[s]), .cin(1'b0), .cout(k[0]));
     end
     for (j = 0; j < N; j = j + 1) begin : bit
-      adder add (.a(AA[LO+j]), .b(BB[LO+j]), .cin(k[j]), .cout(k[j+1]), .sumout(Y[LO+j]));
+      clb3d_adder add (.a(AA[LO+j]), .b(BB[LO+j]), .cin(k[j]), .cout(k[j+1]), .sumout(Y[LO+j]));
       // carry out of this bit, rebuilt from signals that leave the chain (unused ones are swept)
       assign CO[LO+j] = (AA[LO+j] & BB[LO+j]) | ((AA[LO+j] ^ BB[LO+j]) & (Y[LO+j] ^ AA[LO+j] ^ BB[LO+j]));
     end
     if (s < NSEG - 1) begin : ext
-      adder extractor (.a(1'b0), .b(1'b0), .cin(k[N]), .sumout(segc[s+1]));
+      clb3d_adder extractor (.a(1'b0), .b(1'b0), .cin(k[N]), .sumout(segc[s+1]));
     end
   end endgenerate
 endmodule

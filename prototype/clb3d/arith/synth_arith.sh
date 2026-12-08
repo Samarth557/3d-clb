@@ -19,4 +19,4 @@ A=$(cd "$(dirname "$0")" && pwd); LZ=${LZ:-$HOME/LaZagna}; D=$LZ/task/designs
 o=${n}_s$seg$tag
 sed -e "s#\${READ_VERILOG_OPTIONS}#-nolatches#; s#\${VERILOG_FILES}#$v#; s#\${YOSYS_BRAM_CELL_SIM}#$D/bram_cell_sim.v#; s#\${TOP_MODULE}#$top#g; s#\${YOSYS_DSP_MAP}#$D/dsp_map.v#; s#\${YOSYS_BRAM_TXT}#$D/bram.txt#; s#\${YOSYS_BRAM_MAP}#$D/bram_map.v#; s#\${OUTPUT_BLIF}#$o.blif#; s#\${ALU_CHAIN}#$A/alu_chain.v#; s#\${ADDER_BB}#$A/adder_bb.v#; s#\${SEG}#$seg#; s#\${MINW}#$minw#; s#\${CMP_LUT}#$cmp#; s#\${MACCMAP}#$mac#; s#\${ALU_SEL}#$sel#" "$A/yosys_arith.ys" > $o.ys
 timeout 3h yosys -q -l $o.ylog $o.ys > /dev/null 2>&1; rc=$?
-echo "$o exit=$rc adders=$(grep -c 'subckt adder' $o.blif 2>/dev/null) luts=$(grep -c '^.names' $o.blif 2>/dev/null)"
+echo "$o exit=$rc adders=$(grep -c 'subckt clb3d_adder' $o.blif 2>/dev/null) luts=$(grep -c '^.names' $o.blif 2>/dev/null)"
