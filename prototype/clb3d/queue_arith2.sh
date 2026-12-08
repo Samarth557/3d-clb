@@ -6,7 +6,7 @@
 # Restartable (finished runs are skipped).
 set -u
 cd ~
-REVX=__REV__
+REVX=e92ad5bdd85c1f89df16ae69b11a1dffa173122b
 for f in step1_vm.sh vm_arith.py vm_ydebug.sh clb3d_cpbreak.py; do
   curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/$REVX/prototype/clb3d/$f -o ~/$f || { echo "STOP: download $f"; exit 1; }
 done
