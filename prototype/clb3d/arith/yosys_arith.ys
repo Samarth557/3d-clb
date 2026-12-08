@@ -63,8 +63,9 @@ chtype -set $mul t:$__soft_mul# Extract arithmetic functions
 # Run coarse synthesis
 #########################
 # --- arith flow: keep adders as $alu, then map them onto chained VPR adder cells ---
-alumacc
-maccmap
+${CMP_LUT}
+alumacc ${ALU_SEL}
+${MACCMAP}
 opt -nodffe -nosdff
 techmap -map ${ALU_CHAIN} -D SEG=${SEG} -D MINW=${MINW}
 techmap

@@ -48,6 +48,7 @@ layer with every pin reaching both layers (so LUT capacity per column also equal
          (cause 2: two CLB types; pack with --balance_block_type_utilization on).
   h1e    h1p with nothing (EMPTY) under the hard blocks: one CLB type, paired (cause 1: pairing).
          Holds 2/3 of the LUTs; fine while the design fits.
+  h3d2   h3d with the CLB's input pins on their own die only (like v2); outputs reach both.
   h3d    All-3D hetero fabric: v1p CLB everywhere, the layered DSP (multiplier die 0, output
          regs die 1) at startx 2 repeatx 8, a 2-die memory tile (address/data-in pins die 0,
          data-out die 1) at startx 6 repeatx 8. No 2D CLB. LUT capacity equals the template's;
@@ -78,7 +79,7 @@ TILE_AREA_10 = 53894                      # template clb tile area (10 FLEs)
 SIDES = ("left", "top", "right", "bottom")
 FROZEN = ("device", "switchlist", "segmentlist", "directlist")
 ALL = ("split", "v1", "v2", "v3a", "v3b", "v3c", "pins3d", "h1", "h0", "stage1", "h1d", "v1p", "h1p",
-       "s1in", "s1t", "h1e", "h3d")
+       "s1in", "s1t", "h1e", "h3d", "h3d2")
 
 
 def xbar_delays(n_inputs):
@@ -467,10 +468,14 @@ def spram_2die(xml):
     return xml.replace(tile, new)
 
 
+HB_COLS = (2, 8, 6, 8)   # h3d hard-block columns: DSP startx, repeatx, memory startx, repeatx (--hb-cols)
+
+
 def hetero(xml, template, name, xing=0):
-    if name == "h3d":   # every tile spans both layers: v1p CLB, layered DSP, 2-die memory; no clb2d
+    if name in ("h3d", "h3d2"):   # every tile spans both layers: v1p CLB, layered DSP, 2-die memory; no clb2d
         xml = spram_2die(layered_dsp(xml, xing))
-        l0 = LAYER.format(d=0, fill="clb", cols=cols(("complex_dsp", 2, 8), ("spram", 6, 8)))
+        ds, dr, ms, mr = HB_COLS
+        l0 = LAYER.format(d=0, fill="clb", cols=cols(("complex_dsp", ds, dr), ("spram", ms, mr)))
         l1 = LAYER.format(d=1, fill="EMPTY", cols="")
         return set_layers(xml, l0, l1)
     if name == "h1d":
@@ -549,13 +554,13 @@ def build(template, name, a):
     if name == "split":
         new_tile, new_pb = clb_tile(True, True), clb_split(template, a.xing_ps)
     else:
-        in_reach = name in ("v1", "h1", "h0", "h1d", "v1p", "h1p", "h1e", "h3d")
-        out_reach = name in ("v1", "v2", "h1", "h0", "h1d", "v1p", "h1p", "h1e", "h3d")
+        in_reach = name in ("v1", "h1", "h0", "h1d", "v1p", "h1p", "h1e", "h3d")   # h3d2: inputs own die only
+        out_reach = name in ("v1", "v2", "h1", "h0", "h1d", "v1p", "h1p", "h1e", "h3d", "h3d2")
         out_mode = "mux" if name == "v3b" else "direct"
         express = a.express if name == "v3c" else 0
         new_tile = clb_tile(in_reach, out_reach, express)
         new_pb = clb_halves(template, a.xing_ps, a.bundle, a.bundle_mux_ps, out_mode, express,
-                            a.pin_bundle_mux_ps if name in ("v1p", "h1p", "h1e", "h3d") else 0)
+                            a.pin_bundle_mux_ps if name in ("v1p", "h1p", "h1e", "h3d", "h3d2") else 0)
         if 'name="cin"' in new_pb.split("<pb_type name=\"half\"")[0]:   # arith: carry pins on the tile
             new_tile = new_tile.replace('<clock name="clk" num_pins="1"/>\n        <fc',
                                         '<input name="cin" num_pins="1"/>\n        <output name="cout" num_pins="1"/>\n'
@@ -566,7 +571,7 @@ def build(template, name, a):
             assert "clb.cin" in new_tile and "clb.cout" in new_tile, "carry pins not placed"
     xml = xml.replace(tile, new_tile).replace(pb, new_pb)
     kind = "h1" if name == "h1p" else name
-    xml = hetero(xml, template, kind, a.xing_ps) if kind in ("h1", "h0", "h1d", "h1e", "h3d") else split_layout(xml)
+    xml = hetero(xml, template, kind, a.xing_ps) if kind in ("h1", "h0", "h1d", "h1e", "h3d", "h3d2") else split_layout(xml)
     for tag in FROZEN:
         if section(xml, tag) != section(template, tag):
             sys.exit(f"ERROR: {name}: <{tag}> changed (golden rule)")
@@ -584,7 +589,13 @@ def main():
     p.add_argument("--pin-bundle-mux-ps", type=float, default=50.0)
     p.add_argument("--only", default=",".join(ALL))
     p.add_argument("--suffix", default="", help="added to file names, e.g. _x339")
+    p.add_argument("--n-half", type=int, default=10, help="FLEs per die in the 3D CLB (split CLBs)")
+    p.add_argument("--in-half", type=int, default=40, help="CLB input pins per die")
+    p.add_argument("--hb-cols", default="2,8,6,8", help="h3d: DSP startx,repeatx,memory startx,repeatx")
     a = p.parse_args()
+    global HB_COLS, N_HALF, IN_HALF
+    HB_COLS = tuple(int(v) for v in a.hb_cols.split(","))
+    N_HALF, IN_HALF = a.n_half, a.in_half
     template = a.template.read_text()
     a.out_dir.mkdir(parents=True, exist_ok=True)
     for name in a.only.split(","):

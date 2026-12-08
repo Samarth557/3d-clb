@@ -6,8 +6,17 @@
 # adder that goes on the chain; shorter ones stay in LUTs.
 # Env: LZ = LaZagna checkout (default ~/LaZagna).
 n=$1; v=$2; top=$3; seg=$4; minw=${MINW:-3}
+# CMPLUT=1: comparators (<, <=, >, >=) are lowered to LUT logic first, so only real adds use the chain
+cmp=""; [ "${CMPLUT:-0}" = 1 ] && cmp="techmap t:\$lt t:\$le t:\$gt t:\$ge"
+tag=${TAG:-}
+# MACCU=1: multi-operand sums are split back into two-input adds (maccmap -unmap; alumacc), so each
+# add is chained or left to LUT trees on its own; default builds a LUT full-adder tree + one final add
+mac="maccmap"; [ "${MACCU:-0}" = 1 ] && mac="maccmap -unmap; alumacc"
+# SURG=1: only two-input adds/subtracts at least MINW bits wide go on the chain; everything else
+# (comparators, narrow adds, multi-operand sums) goes through LaZagna's stock path unchanged
+sel=""; if [ "${SURG:-0}" = 1 ]; then cmp="select -set wide t:\$add t:\$sub r:Y_WIDTH>=$minw"; sel="@wide"; mac=""; fi
 A=$(cd "$(dirname "$0")" && pwd); LZ=${LZ:-$HOME/LaZagna}; D=$LZ/task/designs
-o=${n}_s$seg
-sed -e "s#\${READ_VERILOG_OPTIONS}#-nolatches#; s#\${VERILOG_FILES}#$v#; s#\${YOSYS_BRAM_CELL_SIM}#$D/bram_cell_sim.v#; s#\${TOP_MODULE}#$top#g; s#\${YOSYS_DSP_MAP}#$D/dsp_map.v#; s#\${YOSYS_BRAM_TXT}#$D/bram.txt#; s#\${YOSYS_BRAM_MAP}#$D/bram_map.v#; s#\${OUTPUT_BLIF}#$o.blif#; s#\${ALU_CHAIN}#$A/alu_chain.v#; s#\${ADDER_BB}#$A/adder_bb.v#; s#\${SEG}#$seg#; s#\${MINW}#$minw#" "$A/yosys_arith.ys" > $o.ys
+o=${n}_s$seg$tag
+sed -e "s#\${READ_VERILOG_OPTIONS}#-nolatches#; s#\${VERILOG_FILES}#$v#; s#\${YOSYS_BRAM_CELL_SIM}#$D/bram_cell_sim.v#; s#\${TOP_MODULE}#$top#g; s#\${YOSYS_DSP_MAP}#$D/dsp_map.v#; s#\${YOSYS_BRAM_TXT}#$D/bram.txt#; s#\${YOSYS_BRAM_MAP}#$D/bram_map.v#; s#\${OUTPUT_BLIF}#$o.blif#; s#\${ALU_CHAIN}#$A/alu_chain.v#; s#\${ADDER_BB}#$A/adder_bb.v#; s#\${SEG}#$seg#; s#\${MINW}#$minw#; s#\${CMP_LUT}#$cmp#; s#\${MACCMAP}#$mac#; s#\${ALU_SEL}#$sel#" "$A/yosys_arith.ys" > $o.ys
 timeout 3h yosys -q -l $o.ylog $o.ys > /dev/null 2>&1; rc=$?
 echo "$o exit=$rc adders=$(grep -c 'subckt adder' $o.blif 2>/dev/null) luts=$(grep -c '^.names' $o.blif 2>/dev/null)"

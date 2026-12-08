@@ -19,18 +19,24 @@
 #         Runs that already routed are skipped, so a stopped run can be restarted.
 #         INDIE=1      sensitivity check: inter-die input CB pays LaZagna's ipin_inter_layer_cblock
 #                      (one-line <device> edit, agreed with S as a check only; runs get _ci)
+#         ARITH=k24    3D arithmetic CLB flow: archs get the adder + carry chain (add_arith.py), and
+#                      synthesis uses arith/yosys_arith.ys (comparators in LUTs, adds of >= 24 bits on
+#                      the chain; 20-bit chain in the 3D CLB archs h3d*, 10-bit in the others).
+#                      ARITH=k<N> sets the width; ARITH=k<N>u also splits multi-operand sums;
+#                      ARITH=s<N> chains only two-input adds of >= N bits, all else stock. Runs get _a<ARITH>.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/${REV:-clb3d}/prototype   # REV=<commit> skips GitHub's cache
-DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}
+DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}
 mkdir -p $W/logs
 
 fetch() {
   cd $W
-  for f in clb3d/make_clb3d_archs.py clb3d/clb3d_report.py clb3d/vtr-split.patch lazagna/openfpga-lazagna.patch; do
+  for f in clb3d/make_clb3d_archs.py clb3d/clb3d_report.py clb3d/vtr-split.patch lazagna/openfpga-lazagna.patch \
+           clb3d/add_arith.py clb3d/arith/alu_chain.v clb3d/arith/adder_bb.v clb3d/arith/yosys_arith.ys; do
     curl -fsSL "$RAW/$f" -o "$(basename $f)" || { echo "STOP: could not download $f"; exit 1; }
   done
   echo "downloaded scripts and patches to $W"
@@ -74,6 +80,18 @@ EOF
   echo "== setup done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
 }
 
+arith_yosys() {  # arch -> write the adder-flow yosys.ys into the copy (stock one kept as yosys.ys.stock)
+  Y=$S/task/designs/yosys.ys
+  [ -f $Y.stock ] || cp $Y $Y.stock
+  if [ -z "$ARITH" ]; then cp $Y.stock $Y; return; fi
+  seg=10; case $1 in h3d*|v1*|h1*) seg=20;; esac
+  minw=${ARITH#[ks]}; minw=${minw%u}; mac="maccmap"; case $ARITH in *u) mac="maccmap -unmap; alumacc";; esac
+  pre='techmap t:$lt t:$le t:$gt t:$ge'; sel=""
+  case $ARITH in s*) pre="select -set wide t:\$add t:\$sub r:Y_WIDTH>=$minw"; sel="@wide"; mac="";; esac
+  sed -e "s#\${ALU_CHAIN}#$W/alu_chain.v#; s#\${ADDER_BB}#$W/adder_bb.v#; s#\${SEG}#$seg#; s#\${MINW}#$minw#" \
+      -e "s#\${CMP_LUT}#$pre#; s#\${MACCMAP}#$mac#; s#\${ALU_SEL}#$sel#" $W/yosys_arith.ys > $Y
+}
+
 run() {  # name arch_file seed [extra VPR options]
   name=$1; arch=$2; seed=${3:-1}; extra=${4:-}
   cd $S
@@ -100,7 +118,7 @@ run() {  # name arch_file seed [extra VPR options]
 }
 
 pattern() {  # log folders of one design at this channel width (any delay/bundle/grid/seed)
-  for d in $W/logs/*_${1}_cw$CW $W/logs/*_${1}_cw${CW}_[xbsgc]*; do [ -d "$d" ] && echo $d; done
+  for d in $W/logs/*_${1}_cw$CW $W/logs/*_${1}_cw${CW}_[xbsgca]*; do [ -d "$d" ] && echo $d; done
 }
 
 report() {
@@ -132,6 +150,8 @@ check() {
   # Defaults (549 ps, 4-wire bundle, seed 1, 100x100 grid) keep the old names; anything else
   # gets its own arch files and log folders (_x<ps> _b<wires> _g<grid> _s<seed>).
   g=""; [ "$GRID" != 100 ] && g="_g$GRID"
+  TT=$T/vtr_arch_dsp_bram.xml; ar=""
+  if [ -n "$ARITH" ]; then TT=$T/vtr_arch_dsp_bram_arith.xml; ar="_a$ARITH"; python3 $W/add_arith.py $T/vtr_arch_dsp_bram.xml $TT; fi
   for DESIGN in $DESIGNS; do
     f=$(find -L $SRC/benchmarks/$SET -name "$DESIGN.v" | head -1)
     if [ -z "$f" ]; then echo "SKIP: $DESIGN.v not found under $SRC/benchmarks/$SET"; continue; fi
@@ -142,11 +162,11 @@ check() {
         sfx=""
         if [ "$a" = sb66 ]; then
           [ "$INDIE" = 1 ] && sfx="_ci"
-          cp $T/vtr_arch_dsp_bram.xml $T/clb3d/clb3d_sb66$sfx.xml
+          sfx="$sfx$ar"; cp $TT $T/clb3d/clb3d_sb66$sfx.xml
         else
           # pins3d and stage1 have no in-CLB crossing, so its runs don't depend on XING.
-          case $a in pins3d|stage1|s1in|s1t) ;; *) [ "$XING" != 549 ] && sfx="_x$XING";; esac; [ "$b" != 4 ] && sfx="${sfx}_b$b"
-          python3 $W/make_clb3d_archs.py $T/vtr_arch_dsp_bram.xml $T/clb3d --only $a --xing-ps $XING --bundle $b --suffix "$sfx" > /dev/null
+          case $a in pins3d|stage1|s1in|s1t) ;; *) [ "$XING" != 549 ] && sfx="_x$XING";; esac; [ "$b" != 4 ] && sfx="${sfx}_b$b"; sfx="$sfx$ar"
+          python3 $W/make_clb3d_archs.py $TT $T/clb3d --only $a --xing-ps $XING --bundle $b --suffix "$sfx" > /dev/null
         fi
         if [ "$INDIE" = 1 ]; then
           f=$T/clb3d/clb3d_$a$sfx.xml
@@ -163,11 +183,13 @@ check() {
                $W/logs/$name/openfpgashell.log $W/logs/$name/vpr_stdout.log; then
             echo "=== $name already done, skipping"; continue
           fi
+          arith_yosys $a
           run $name "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml" $seed "$vo"
         done
       done
     done
   done
+  ARITH= arith_yosys sb66   # put the stock yosys.ys back
   report
 }
 
