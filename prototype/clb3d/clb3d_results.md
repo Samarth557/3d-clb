@@ -375,3 +375,19 @@ Only 10 of 14 designs produced results (attention_layer, bgm, stereovision2, mkD
 - Per design vs h3d: conv_layer -17, dnnweaver -17, robot_rl -4; conv_layer_hls +14, spmv +3, tpu +4. Local -8.3% did not hold (missing designs include stereovision2, the biggest local win).
 - softmax/attention losses come from the h3d fabric (h3d without adders already +12.9/+11.1 vs stage1). Not reproduced locally at 50x50 or 75x75 (softmax g75 3 seeds: h3d 7.27 vs stage1 7.59 ns); likely VM yosys netlist differs. 100x100 needs >15 GB locally.
 - conv_layer_hls g75 1 seed: h3d 13.63, h3da k16 14.24 ns; CP = 16-bit half-float add (hadd_16ns) with 16 adder cells: short FP adds lose on the chain.
+
+## VM: 3D arithmetic CLB, all 14 designs (2026-12-08, queue_arith + queue_arith2)
+
+Fixes for VM yosys 0.45: primitive renamed clb3d_adder, no internal $pos. 100x100, CW300, 137 ps, 3 seeds, paired.
+| Comparison | CP | WL |
+| --- | --- | --- |
+| h3d+adders (k16) vs stage1 | -1.4% (+-3.9) | -5.0% |
+| h3d+adders vs h3d | -3.2% (+-3.6) | -1.2% |
+| h3d+adders vs stage1+adders (same flow, 3D vs 2D) | **-4.6% (+-3.3)** | -4.0% |
+| stage1+adders vs stage1 | +3.4% (+-3.5) | -1.1% |
+| h3d+adders vs sb66 | -2.9% (+-3.8) | -10.2% |
+| h3d k32 vs k16 (seed 1) | +0.8% | -0.7% |
+
+- Per design vs stage1: stereovision2 -24.9, conv_layer -18.4, robot_rl -8.9, dnnweaver -8.3, bwave -5.7; losses conv_layer_hls +17.4, softmax +11.7, bgm +10.9, attention +9.8, spmv +6.3.
+- Adders hurt bgm (+13 vs h3d) and conv_layer_hls (+14, short float adds); help stereovision2 (-25), conv_layer (-17), dnnweaver (-17).
+- CP breakdown (share of CP): die changes on wires are 19% of CP on h3d softmax (4.3-5.0 per path), 16-18% attention, 21% conv_layer_hls, 15% dnnweaver; stage1 0% (softmax, attention, conv_layer_hls). The remaining h3d losses come from wire die crossings, not the adders.
