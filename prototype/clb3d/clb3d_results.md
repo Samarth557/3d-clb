@@ -345,3 +345,24 @@ Local screen (robot_rl, softmax, spmv, stereovision2, bgm; 50x50, CW300, 3 seeds
 - The adder flow is slower overall: the stock flow's generic techmap builds $alu as parallel-prefix ($lcu) LUT trees, not ripple. Chains win only on long plain adds (t2, stereovision2). softmax: stock CP 9 LUTs; adder flow 11 LUTs + 28 adder cells (FP compare through two 12-bit chains).
 - sb66a +12.1% vs stage1a, sb66ac +0.5%.
 - Next: chain only wide adders (MINW sweep 16/24/32), comparators stay LUT trees.
+
+## Broad local screen (2026-12-08): 3D layouts and adder rules
+
+5 designs, 50x50, CW300, 3 seeds, 137 ps; CP / WL geomean vs stage1 (no adders).
+
+Stage A, h3d variants without adders: h3d -2.7/-7.6; h3db8 (8-wire bundle) -1.7/-7.9; h3dhd (DSP+mem every 6 cols) -0.9/-6.4; h3db0 +1.7/-5.2; h3dn8 (8+8 FLEs, 32 in/die) +2.9/+0.4; h3d2 (inputs own die only) +3.9/+8.4; h3dhs (every 12 cols) does not fit spmv memories. None beats h3d.
+
+Adder rules (synth_arith.sh), 3D CLB h3da (SEG 20) | 2D CLB stage1a (SEG 10):
+| Rule | h3da | stage1a | 3D vs 2D |
+| --- | --- | --- | --- |
+| CMPLUT=1 MINW=16 (comparators in LUTs, adds >= 16 bits on chain) | -8.3% (WL -7.6) | +1.6% | -9.7% |
+| CMPLUT=1 MINW=32 | -7.4% | - | - |
+| CMPLUT=1 MINW=24 | -5.1% | +2.7% | -7.6% |
+| SURG=1 MINW=24 (only two-input adds, rest stock) | -4.5% | -2.4% | -2.2% |
+| CMPLUT=1 MACCU=1 MINW=24 | -2.4% | -2.9% | +0.5% |
+| CMPLUT=1 MINW=3 | +1.3% | +13.6% | |
+| all adders + comparators (first screen) | +4.8% | +17.3% | |
+
+- Best: h3da + 16-bit rule, -8.3% vs stage1, -5.8% vs h3d. Wins robot_rl, softmax, stereovision2 (11.9 vs 15.9 ns); loses bgm (20.6 vs 19.1) and spmv (one bad seed).
+- Hard adders don't help the 2D CLB (chain breaks every 8 bits); the gain is the 20-bit two-die chain.
+- VM: queue_arith.sh (commit 2e4364a4; step1_vm.sh ARITH=k16 patches the VM's own yosys.ys per run): h3d + stage1 ARITH=k16, 14 designs x 3 seeds, h3d ARITH=k32 seed 1; vm_arith.py.
