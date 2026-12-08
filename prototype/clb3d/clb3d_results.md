@@ -366,3 +366,12 @@ Adder rules (synth_arith.sh), 3D CLB h3da (SEG 20) | 2D CLB stage1a (SEG 10):
 - Best: h3da + 16-bit rule, -8.3% vs stage1, -5.8% vs h3d. Wins robot_rl, softmax, stereovision2 (11.9 vs 15.9 ns); loses bgm (20.6 vs 19.1) and spmv (one bad seed).
 - Hard adders don't help the 2D CLB (chain breaks every 8 bits); the gain is the 20-bit two-die chain.
 - VM: queue_arith.sh (commit 2e4364a4; step1_vm.sh ARITH=k16 patches the VM's own yosys.ys per run): h3d + stage1 ARITH=k16, 14 designs x 3 seeds, h3d ARITH=k32 seed 1; vm_arith.py.
+
+## VM: 3D arithmetic CLB (2026-12-08, queue_arith.sh, 100x100, 3 seeds)
+
+Only 10 of 14 designs produced results (attention_layer, bgm, stereovision2, mkDelayWorker32B missing for ak16; runs end in ~2 min; vm_ydebug.sh sent to diagnose).
+- h3d_ak16 vs stage1 -1.0% (+-3.9), WL -3.2%; vs h3d -2.8% (+-3.6); vs stage1_ak16 -4.0% (+-4.5); stage1_ak16 vs stage1 +3.1%; vs sb66 -1.6% / WL -8.6%.
+- h3d_ak32 vs h3d_ak16 +1.7% (n=10).
+- Per design vs h3d: conv_layer -17, dnnweaver -17, robot_rl -4; conv_layer_hls +14, spmv +3, tpu +4. Local -8.3% did not hold (missing designs include stereovision2, the biggest local win).
+- softmax/attention losses come from the h3d fabric (h3d without adders already +12.9/+11.1 vs stage1). Not reproduced locally at 50x50 or 75x75 (softmax g75 3 seeds: h3d 7.27 vs stage1 7.59 ns); likely VM yosys netlist differs. 100x100 needs >15 GB locally.
+- conv_layer_hls g75 1 seed: h3d 13.63, h3da k16 14.24 ns; CP = 16-bit half-float add (hadd_16ns) with 16 adder cells: short FP adds lose on the chain.
