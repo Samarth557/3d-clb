@@ -10,7 +10,7 @@
 # Restartable (finished runs are skipped). Then: python3 ~/vm_arith.py
 set -u
 cd ~
-REVX=__REV__
+REVX=0cf28e4f8988fd1f7942d39c5de7ece58b80235b
 curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/$REVX/prototype/clb3d/step1_vm.sh -o step1_vm.sh
 curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/$REVX/prototype/clb3d/vm_arith.py -o vm_arith.py
 export REV=$REVX
