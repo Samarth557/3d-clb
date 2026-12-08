@@ -36,7 +36,7 @@ mkdir -p $W/logs
 fetch() {
   cd $W
   for f in clb3d/make_clb3d_archs.py clb3d/clb3d_report.py clb3d/vtr-split.patch lazagna/openfpga-lazagna.patch \
-           clb3d/add_arith.py clb3d/arith/alu_chain.v clb3d/arith/adder_bb.v clb3d/arith/yosys_arith.ys; do
+           clb3d/add_arith.py clb3d/arith/alu_chain.v clb3d/arith/adder_bb.v; do
     curl -fsSL "$RAW/$f" -o "$(basename $f)" || { echo "STOP: could not download $f"; exit 1; }
   done
   echo "downloaded scripts and patches to $W"
@@ -80,16 +80,29 @@ EOF
   echo "== setup done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
 }
 
-arith_yosys() {  # arch -> write the adder-flow yosys.ys into the copy (stock one kept as yosys.ys.stock)
+arith_yosys() {  # arch -> add the adder-flow step to the copy's own yosys.ys (stock kept as yosys.ys.stock)
   Y=$S/task/designs/yosys.ys
   [ -f $Y.stock ] || cp $Y $Y.stock
   if [ -z "$ARITH" ]; then cp $Y.stock $Y; return; fi
   seg=10; case $1 in h3d*|v1*|h1*) seg=20;; esac
-  minw=${ARITH#[ks]}; minw=${minw%u}; mac="maccmap"; case $ARITH in *u) mac="maccmap -unmap; alumacc";; esac
-  pre='techmap t:$lt t:$le t:$gt t:$ge'; sel=""
-  case $ARITH in s*) pre="select -set wide t:\$add t:\$sub r:Y_WIDTH>=$minw"; sel="@wide"; mac="";; esac
-  sed -e "s#\${ALU_CHAIN}#$W/alu_chain.v#; s#\${ADDER_BB}#$W/adder_bb.v#; s#\${SEG}#$seg#; s#\${MINW}#$minw#" \
-      -e "s#\${CMP_LUT}#$pre#; s#\${MACCMAP}#$mac#; s#\${ALU_SEL}#$sel#" $W/yosys_arith.ys > $Y
+  python3 - $Y.stock $Y "$ARITH" $seg $W <<'EOF'
+import sys
+src, dst, arith, seg, w = sys.argv[1:]
+minw = arith[1:].rstrip("u")
+if arith.startswith("s"):     # only two-input adds of >= minw bits; everything else stock
+    block = [f"select -set wide t:$add t:$sub r:Y_WIDTH>={minw}", "alumacc @wide", ""]
+else:                         # comparators to LUT trees, adds of >= minw bits on the chain
+    block = ["techmap t:$lt t:$le t:$gt t:$ge", "alumacc",
+             "maccmap -unmap; alumacc" if arith.endswith("u") else "maccmap"]
+block += ["opt -nodffe -nosdff", f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw}"]
+s = open(src).read()
+assert s.count("\ntechmap\nalumacc\n") == 1, "stock yosys.ys layout changed"
+s = s.replace("\ntechmap\nalumacc\n", "\n# --- clb3d adder flow ---\n" + "\n".join(block) + "\ntechmap\nalumacc\n")
+i = s.index("read_verilog -lib -specify ${YOSYS_BRAM_CELL_SIM}")
+j = s.index("\n", i)
+s = s[:j + 1] + f"read_verilog -lib {w}/adder_bb.v\n" + s[j + 1:]
+open(dst, "w").write(s)
+EOF
 }
 
 run() {  # name arch_file seed [extra VPR options]
