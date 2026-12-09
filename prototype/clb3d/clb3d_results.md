@@ -416,3 +416,90 @@ Fixes for VM yosys 0.45: primitive renamed clb3d_adder, no internal $pos. 100x10
 - conv_layer_hls 75x75, 3 seeds: h3d 13.83, h3da k16 14.15, h3da k16f 13.09 ns (-7.5% vs k16). Mid-path float adds are what hurt conv_layer_hls.
 - Kept k16r as the main rule; k16f is a per-design option, not a general rule.
 - VM and local VPR are the same build (5abd3acaa + split patch, MAP lookahead, delta place delay model), so the softmax gap is not a tool-version difference.
+
+## VM: adder rule k16r, all 14 designs (2026-12-09, queue_regin.sh)
+
+100x100, CW300, 137 ps, 3 seeds, paired (n=42).
+| Comparison | CP | WL |
+| --- | --- | --- |
+| h3d + k16r vs stage1 | -3.4% (+-4.0) | -5.2% |
+| h3d + k16r vs h3d + k16 | -2.0% (+-2.5) | -0.2% |
+| h3d + k16r vs stage1 + k16r (3D vs 2D, same flow) | **-4.6% (+-3.0)** | -3.0% |
+| stage1 + k16r vs stage1 + k16 | -2.0% (+-1.8) | -1.2% |
+| h3d + k16r vs h3d | -5.1% (+-3.9) | -1.4% |
+| h3d + k16r vs sb66 | -4.8% (+-4.0) | -10.4% |
+
+- k16r fixed bgm (-12.7% vs k16) and tpu_like (-11.3%); eltwise_layer got worse (+14.7%).
+- h3d + k16r still loses to stage1 on attention (+7.0), conv_layer_hls (+9.7), eltwise (+16.1), spmv (+9.3), softmax (+4.0).
+- Critical-path hops (vm_xdie.py): stage1 never changes die on softmax, attention, conv_layer_hls. h3d changes die 4-6 times
+  on softmax/attention and 10 times on conv_layer_hls, with and without adders. Each change costs about 0.137 ns, either on
+  the wire (L4 inter-layer driver 0.323 vs 0.186 ns) or at the input pin (0.243 vs 0.106 ns).
+
+## Die-aware packing with a slack budget (2026-12-09)
+
+### Why the critical paths zigzag
+In h3d every CLB is one cluster with two halves: half 0 sits on die 0, half 1 on die 1. The packer decides which half
+(and so which die) each LUT goes into, and placement can only move whole clusters, never change a LUT's die. Stock VPR
+chooses between free primitives by a small cost that is the same for both halves, so the die of a LUT is in effect
+arbitrary. Two LUTs that follow each other on a timing path land on different dies about a third of the time
+(33.8% of connections on softmax, 28.9% on conv_layer_hls), and a long path pays a crossing at many of its hops.
+
+### Why local runs never showed it
+LaZagna's GitHub template sets `input_inter_die_switch_name="ipin_cblock"`: an input pin can take a wire from the other
+die for free. The VM paths show the opposite: an input reached from the other die costs 0.243 ns (0.106 + 0.137), so the
+VM's template prices it. Locally the router hid every die mismatch behind free input crossings (0-1 paid changes on the
+critical path). With the input crossing priced locally (`*ci` archs), local h3d softmax now loses to stage1 like on the
+VM (7.81 vs 7.64 ns) and its critical path changes die 5 times. All local die-budget numbers below use priced inputs.
+The VM queue prints the VM template's setting to confirm this.
+
+### The fix: a VPR packer patch (die_budget.patch, option --pack_die_budget)
+Why a code patch: the arch XML can say which half sits on which die, but nothing in layout/model/tile/complexblocklist
+can tell the packer which half to pick for a given LUT. That choice lives only in the packer. The patch touches only the
+packer's primitive choice; the arch files are unchanged.
+
+How it works, in plain words:
+1. Budget. Before packing, VPR's packer runs its own timing analysis. For every connection (driver LUT to sink LUT) the
+   patch takes its slack (how much later it could arrive before it becomes the critical path) and shares it out over the
+   connections of the longest path through it: `budget = slack / connections on that path`. A connection may cross dies
+   only if its budget covers the crossing: `budget >= margin x 137 ps`. Connections inside one pack pattern (the carry
+   links of an adder chain) are left out; they are placed together anyway.
+2. Units. The packer's timing model charges every routed connection one fixed "inter-cluster" delay (about 1.9 ns here),
+   while a real routed hop costs about 0.57 ns on the VM. So the 137 ps crossing is scaled by 1.9 / 0.57 before it is
+   compared with a budget (option `--pack_die_hop_delay`, default 0.57 ns).
+3. Cost. When the packer chooses where to put a LUT, each already-packed neighbour on the other die adds
+   `soft x criticality` (a mild pull towards neighbours, default soft 1) plus `100` if that connection's budget forbids a
+   crossing. 100 is far above every stock cost, so the right die wins whenever it has a free slot. If it has none,
+   packing goes on exactly as before: the budget never makes a design fail to pack.
+4. Only clusters that span two dies are affected. stage1, sb66 and any single-die arch pack exactly as before, and with
+   the option off VPR behaves as before. After packing VPR prints how many connections cross dies.
+
+Knobs: `--pack_die_budget on|off`, `--pack_die_xing_delay` (137e-12), `--pack_die_hop_delay` (0.57e-9),
+`--pack_die_budget_margin` (1; 0 = no hard rule, soft pull only), `--pack_die_soft_weight` (1),
+`--pack_die_hard_weight` (100). step1_vm.sh: `DIEB=on` (runs `_db`), `DIEB=soft` (margin 0, runs `_dbs`), `DIEB=<M>`.
+
+### Local screen (2026-12-09)
+Priced input crossings, k16r netlists (yosys 0.45), CW300, 3 seeds (h3d conv_layer_hls: 2 seeds, one run ran out of
+memory), geomean CP in ns. softmax/spmv 50x50, conv_layer_hls 60x60 (it needs more IO).
+
+| Design | h3d | h3d + budget | h3d + soft only | stage1 |
+| --- | --- | --- | --- | --- |
+| softmax | 7.81 | 7.79 (-0.3%) | 7.66 (-1.8%) | 7.64 |
+| conv_layer_hls | 15.78 | 15.28 (-3.2%) | 15.47 (-1.9%) | 18.21 |
+| spmv | 6.29 | 6.06 (-3.6%) | 6.06 (-3.6%) | 5.93 |
+| connections crossing dies (softmax / conv / spmv) | 33.8 / 28.9 / 25.0% | 28.4 / 24.4 / 20.1% | 28.5 / 24.4 / 20.1% | - |
+| die changes on the critical path (softmax / conv / spmv) | 5 / 11 / 3.3 | 4 / 7.3 / 3.7 | 5 / 7.7 / 3.7 | 1 / 0.3 / 0.7 |
+
+- The budget lowers CP by about 2-3% on average and cuts die crossings by a sixth, but the critical paths still change
+  die 4-7 times. Wirelength is unchanged (within 1-2%).
+- Why it stops there (checked on conv_layer_hls with DIEB_DEBUG): when a critical LUT arrives, the half on its
+  neighbours' die is often already full, so it has to take the other die. Of the connections the budget marks
+  "may not cross", 38% cross without the budget and still 31% with it. The cluster fills both halves greedily, in
+  arrival order. Also the critical path is spread over ~12 clusters, so many hops are between clusters packed at very
+  different times.
+- Next lever, if the VM confirms the direction: keep room on the right die (reserve free slots in a half for the critical
+  LUTs whose neighbours are already on that die), or decide each LUT's die before packing (a timing-driven two-way split,
+  as 3D placement flows do) and let the packer follow it.
+
+VM: queue_dieb.sh (commit 97229e76, pinned to c06234d1): applies die_budget.patch to ~/LaZagna_split and rebuilds, then
+h3d + k16r with DIEB=on and DIEB=soft, 14 designs x 3 seeds (84 runs, ~12 h), comparison + packing crossings + hop dumps.
+Local flow: prototype/clb3d/local/ (README there).
