@@ -77,6 +77,11 @@ bool skip_net(const AtomNetlist& nl, AtomNetId net) {
 
 bool die_budget_enabled() { return g_db.on; }
 
+int die_budget_tight(AtomPinId sink) {
+    if (!g_db.on || size_t(sink) >= g_db.tight.size()) return -1;
+    return g_db.tight[sink];
+}
+
 void die_budget_init(const t_packer_opts& opts, const SetupTimingInfo& timing_info, const Prepacker& prepacker) {
     g_db = DieBudget();
     g_db.on = opts.pack_die_budget;

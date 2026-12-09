@@ -31,6 +31,9 @@ struct t_pack_molecule;
 class Prepacker;
 void die_budget_init(const t_packer_opts& packer_opts, const SetupTimingInfo& timing_info, const Prepacker& prepacker);
 
+/// 1 if this sink pin's budget does not allow a die crossing, 0 if it does, -1 if the budget is off.
+int die_budget_tight(AtomPinId sink);
+
 /// True when the budget is on.
 bool die_budget_enabled();
 

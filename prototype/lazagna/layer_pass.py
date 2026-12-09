@@ -125,7 +125,7 @@ def neighbours(crit_file, atom, arch, exponent):
     for line in Path(crit_file).read_text().splitlines():
         if line.startswith("#"):
             continue
-        src, dst, crit = line.split("\t")
+        src, dst, crit = line.split("\t")[:3]   # a 4th column (budget_tight) may follow
         a, b = atom.get(src), atom.get(dst)
         if a is None or b is None or a == b:
             continue
@@ -329,7 +329,7 @@ def main():
     pairs = []
     for line in args.criticality.read_text().splitlines():
         if not line.startswith("#"):
-            src, dst, crit = line.split("\t")
+            src, dst, crit = line.split("\t")[:3]   # a 4th column (budget_tight) may follow
             a, b = atom.get(src), atom.get(dst)
             if a is not None and b is not None and a != b:
                 pairs.append((a, b, float(crit)))

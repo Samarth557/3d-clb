@@ -531,3 +531,37 @@ Local flow: prototype/clb3d/local/ (README there).
 - Proposed next step: half-cluster pairing. Pack 10-LUT half-clusters (each fully on one die, like stage1's CLB, which
   has 0-1 crossings on the CP), then give each half-cluster a die with a timing-driven, balanced two-way split, and pair one
   die-0 half with one die-1 half per tile. Clusters stay full, and every crossing becomes a chosen one.
+
+## Half-cluster pairing (2026-12-09, S chose it)
+
+### What it does
+1. Pack the design into 10-LUT half-clusters: the h3d arch with stage1's one-die CLB in place of the 2-die
+   CLB (`pair/make_half_arch.py`); DSP, memory and IO clusters are already h3d's. VPR writes every connection's
+   criticality and budget flag.
+2. Die split (`pair/pair.py`): each half gets die 0 or die 1. Cutting a connection costs crit^8 (+1 if its slack
+   budget does not cover a crossing); DSP/memory inputs and IO pull towards die 0, DSP/memory outputs towards die 1.
+   Carry chains that run from one half into the next become a fixed (half 0, half 1) pair, because h3d's chain only
+   climbs half 0 -> half 1. Equal halves on both dies, so tiles stay full.
+3. Pairing: one die-0 half and one die-1 half per tile; chain pairs first, then the die-1 half sharing the most
+   nets.
+4. The paired netlist is written as an h3d .net (each half's FLEs unchanged) and VPR places and routes it
+   (`--net_file X --place --route --verify_file_digests off`). Control: same steps with a random die split.
+
+### Local screen (priced input crossings, k16r, CW300, 3 seeds; conv_layer_hls 2 seeds for pairing)
+| Geomean CP ns (WL) | h3d | h3d + budget | pairing | pairing, random split | stage1 |
+| --- | --- | --- | --- | --- | --- |
+| softmax | 7.81 (141k) | 7.79 (143k) | 8.64 (236k) | 8.61 (176k) | 7.64 (164k) |
+| spmv | 6.29 (121k) | 6.06 (120k) | 6.37 (138k) | 6.67 (134k) | 5.93 (107k) |
+| conv_layer_hls | 15.85 (115k) | 15.28 (113k) | 17.23 (192k) | 17.81 (132k) | 18.21 (127k) |
+| die changes on the CP | 5 / 3.3 / 11.3 | 4 / 3.7 / 7.3 | **0.7 / 1.3 / 2** | 3.7 / 4 / 10.5 | 1 / 0.7 / 0.3 |
+
+- Pairing does what it was built for: critical paths now cross dies 0.7-2 times instead of 3-11, and the timing
+  split cuts 3-8x less critical weight than a random split.
+- But it loses overall (softmax +11%, conv_layer_hls +9%, spmv +1% vs h3d) because wirelength grows 13-67%. Once the
+  split keeps related halves on the same die, the two halves that share a tile have little to do with each other,
+  so the placer has to serve two unrelated neighbourhoods with one x,y. h3d's own packing puts 20 related LUTs in a
+  tile, and that locality is worth more than the crossings saved.
+- Lesson: the tile partner is the closest (cheapest) neighbour in this fabric, so a die split must not take related
+  logic away from it. The way to get both: keep h3d's 20-LUT clusters and only re-decide which half (die) each LUT
+  takes, cluster by cluster, counting crossings both inside and between clusters (a layer pass for h3d, like the one
+  on the split-3d-clb layer-pass branch, `prototype/lazagna/layer_pass.py`).

@@ -132,15 +132,15 @@ void calc_init_packing_timing(const t_packer_opts& packer_opts,
         // One line per atom connection: driver block, sink block, setup criticality of the sink pin.
         // Read only by a post-pack pass outside VPR; nothing here changes packing.
         FILE* fp = vtr::fopen(packer_opts.pack_criticality_file.c_str(), "w");
-        fprintf(fp, "#driver_block\tsink_block\tcriticality\n");
+        fprintf(fp, "#driver_block\tsink_block\tcriticality\tbudget_tight(-1=budget off)\n");
         for (AtomNetId net : atom_ctx.nlist.nets()) {
             AtomPinId driver = atom_ctx.nlist.net_driver(net);
             if (!driver) continue;
             AtomBlockId src = atom_ctx.nlist.pin_block(driver);
             for (AtomPinId sink : atom_ctx.nlist.net_sinks(net)) {
-                fprintf(fp, "%s\t%s\t%.6g\n", atom_ctx.nlist.block_name(src).c_str(),
+                fprintf(fp, "%s\t%s\t%.6g\t%d\n", atom_ctx.nlist.block_name(src).c_str(),
                         atom_ctx.nlist.block_name(atom_ctx.nlist.pin_block(sink)).c_str(),
-                        timing_info->setup_pin_criticality(sink));
+                        timing_info->setup_pin_criticality(sink), die_budget_tight(sink));
             }
         }
         vtr::fclose(fp);
