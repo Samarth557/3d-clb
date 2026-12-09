@@ -23,6 +23,8 @@ def cmp(a, b):
     for c, w, d in rs: per.setdefault(d, []).append(c)
     print("    " + "  ".join(f"{d[:12]} {100*(math.exp(sum(v)/len(v))-1):+.1f}" for d, v in sorted(per.items())))
 for a, b in [("h3d_ak16", "stage1"), ("h3d_ak16", "h3d"), ("h3d_ak16", "stage1_ak16"), ("stage1_ak16", "stage1"),
-             ("h3d_ak16", "sb66"), ("h3d_ak32", "h3d_ak16"), ("h3d_ak32", "stage1"), ("h3d", "stage1")]:
+             ("h3d_ak16", "sb66"), ("h3d_ak32", "h3d_ak16"), ("h3d_ak32", "stage1"), ("h3d", "stage1"),
+             ("h3d_ak16r", "stage1"), ("h3d_ak16r", "h3d_ak16"), ("h3d_ak16r", "stage1_ak16r"), ("stage1_ak16r", "stage1_ak16"),
+             ("h3d_ak16r", "h3d"), ("h3d_ak16r", "sb66")]:
     cmp(a, b)
 print("runs per config:", {c: sum(1 for k in R if k[0] == c) for c in sorted({k[0] for k in R})})

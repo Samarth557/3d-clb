@@ -67,6 +67,7 @@ ${CMP_LUT}
 alumacc ${ALU_SEL}
 ${MACCMAP}
 opt -nodffe -nosdff
+${ALU_PRE}
 techmap -map ${ALU_CHAIN} -D SEG=${SEG} -D MINW=${MINW}
 techmap
 alumacc

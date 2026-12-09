@@ -3,6 +3,12 @@
 // segment below starts with an "injector" cell (a=b=carry, cin=0 -> cout=carry); a segment that
 // passes its carry on ends with an "extractor" cell (a=b=0, cin=carry -> sumout=carry), whose
 // sumout leaves the cluster through normal routing. So a segment holds SEG-2 data bits at most.
+`ifndef NOCONST
+`define NOCONST 0
+`endif
+`ifndef NOBRK
+`define NOBRK 0
+`endif
 (* techmap_celltype = "$alu" *)
 module _80_alu_chain (A, B, CI, BI, X, Y, CO);
   parameter A_SIGNED = 0;
@@ -12,6 +18,8 @@ module _80_alu_chain (A, B, CI, BI, X, Y, CO);
   parameter Y_WIDTH = 1;
   parameter _TECHMAP_CONSTMSK_CI_ = 0;
   parameter _TECHMAP_CONSTVAL_CI_ = 0;
+  parameter _TECHMAP_CONSTMSK_A_ = 0;
+  parameter _TECHMAP_CONSTMSK_B_ = 0;
   input [A_WIDTH-1:0] A;
   input [B_WIDTH-1:0] B;
   input CI, BI;
@@ -19,7 +27,15 @@ module _80_alu_chain (A, B, CI, BI, X, Y, CO);
   localparam D = `SEG - 2;                       // data bits per segment
   localparam NSEG = (Y_WIDTH + D - 1) / D;
   localparam CI_ZERO = _TECHMAP_CONSTMSK_CI_ && !_TECHMAP_CONSTVAL_CI_;
-  wire _TECHMAP_FAIL_ = Y_WIDTH < `MINW;         // short adders stay in LUTs
+  // rules for what stays in LUTs:
+  //  MINW    : adds narrower than MINW bits
+  //  NOCONST : adds with one operand fully constant (incrementers, +k, compare-to-constant);
+  //            a LUT tree does these in about two levels, a chain has to ripple
+  //  NOBRK   : adds that need more than one segment (the carry would leave the cluster)
+  localparam A_CONST = &(_TECHMAP_CONSTMSK_A_ | {A_WIDTH{1'b0}});
+  localparam B_CONST = &(_TECHMAP_CONSTMSK_B_ | {B_WIDTH{1'b0}});
+  wire _TECHMAP_FAIL_ = (Y_WIDTH < `MINW) || (`NOCONST && (A_CONST || B_CONST))
+                        || (`NOBRK && Y_WIDTH > `SEG - 2);
   wire [Y_WIDTH-1:0] AA, BB;
   wire [Y_WIDTH-1:0] B0;
   // extend (sign or zero) or cut A and B to Y_WIDTH; plain Verilog, no internal $pos cell

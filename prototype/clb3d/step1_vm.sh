@@ -24,6 +24,8 @@
 #                      the chain; 20-bit chain in the 3D CLB archs h3d*, 10-bit in the others).
 #                      ARITH=k<N> sets the width; ARITH=k<N>u also splits multi-operand sums;
 #                      ARITH=s<N> chains only two-input adds of >= N bits, all else stock. Runs get _a<ARITH>.
+#                      ARITH=k<N>c: adds with a constant operand stay in LUTs; k<N>r: same, except ones fed
+#                      straight from a flip-flop (counters) stay on the chain.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
@@ -88,13 +90,20 @@ arith_yosys() {  # arch -> add the adder-flow step to the copy's own yosys.ys (s
   python3 - $Y.stock $Y "$ARITH" $seg $W <<'EOF'
 import sys
 src, dst, arith, seg, w = sys.argv[1:]
-minw = arith[1:].rstrip("u")
+import re
+minw = re.match(r"[ks](\d+)", arith).group(1)
+flags = arith[1 + len(minw):]   # u: split sums; c: constant-operand adds stay in LUTs; r: c, but FF-fed ones chained
 if arith.startswith("s"):     # only two-input adds of >= minw bits; everything else stock
     block = [f"select -set wide t:$add t:$sub r:Y_WIDTH>={minw}", "alumacc @wide", ""]
 else:                         # comparators to LUT trees, adds of >= minw bits on the chain
     block = ["techmap t:$lt t:$le t:$gt t:$ge", "alumacc",
-             "maccmap -unmap; alumacc" if arith.endswith("u") else "maccmap"]
-block += ["opt -nodffe -nosdff", f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw}"]
+             "maccmap -unmap; alumacc" if "u" in flags else "maccmap"]
+block += ["opt -nodffe -nosdff"]
+nc = 1 if ("c" in flags or "r" in flags) else 0
+if "r" in flags:              # adds fed straight from a flip-flop keep the chain even with a constant operand
+    block += ["select -set ffq t:$*dff* %co1:+[Q] w:* %i", "select -set ffalu @ffq %co1:+[A,B] t:$alu %i",
+              f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw} -D NOCONST=0 @ffalu"]
+block += [f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw} -D NOCONST={nc}"]
 s = open(src).read()
 assert s.count("\ntechmap\nalumacc\n") == 1, "stock yosys.ys layout changed"
 s = s.replace("\ntechmap\nalumacc\n", "\n# --- clb3d adder flow ---\n" + "\n".join(block) + "\ntechmap\nalumacc\n")
