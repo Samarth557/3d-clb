@@ -1,3 +1,4 @@
+#include "die_budget.h"
 #include <unordered_set>
 
 #include "SetupGrid.h"
@@ -258,6 +259,7 @@ bool try_pack(t_packer_opts* packer_opts,
     }
 
     /* Packing iterative improvement can be done here */
+    die_budget_report();
     /*       Use the re-cluster API to edit it        */
     /******************* Start *************************/
     VTR_LOG("Start the iterative improvement process\n");

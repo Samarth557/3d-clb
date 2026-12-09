@@ -112,6 +112,12 @@ struct t_options {
     argparse::ArgValue<std::vector<std::string>> pack_high_fanout_threshold;
     argparse::ArgValue<int> pack_verbosity;
     argparse::ArgValue<std::string> pack_criticality_file;
+    argparse::ArgValue<bool> pack_die_budget;
+    argparse::ArgValue<float> pack_die_xing_delay;
+    argparse::ArgValue<float> pack_die_budget_margin;
+    argparse::ArgValue<float> pack_die_hop_delay;
+    argparse::ArgValue<float> pack_die_soft_weight;
+    argparse::ArgValue<float> pack_die_hard_weight;
     argparse::ArgValue<bool> use_attraction_groups;
     argparse::ArgValue<int> pack_num_moves;
     argparse::ArgValue<std::string> pack_move_type;

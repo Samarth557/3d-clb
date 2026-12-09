@@ -2154,6 +2154,40 @@ argparse::ArgumentParser create_arg_parser(const std::string& prog_name, t_optio
         .default_value("")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
+    pack_grp.add_argument<bool, ParseOnOff>(args.pack_die_budget, "--pack_die_budget")
+        .help(
+            "Die-aware packing for clusters that span two layers: each connection gets a share of its"
+            " path's slack (slack / connections on the longest path through it); a connection may put its"
+            " two atoms on different dies only if that share is at least margin * crossing delay.")
+        .default_value("off")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    pack_grp.add_argument(args.pack_die_xing_delay, "--pack_die_xing_delay")
+        .help("Delay of one die crossing used by --pack_die_budget, in seconds.")
+        .default_value("137e-12")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    pack_grp.add_argument(args.pack_die_hop_delay, "--pack_die_hop_delay")
+        .help("Delay of a typical routed connection, in seconds. The packer's timing model charges every"
+              " connection one inter-cluster delay; the crossing delay is scaled by that ratio.")
+        .default_value("0.57e-9")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    pack_grp.add_argument(args.pack_die_budget_margin, "--pack_die_budget_margin")
+        .help("A connection may cross dies only if its slack share >= margin * crossing delay. 0 = no hard rule.")
+        .default_value("1.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    pack_grp.add_argument(args.pack_die_soft_weight, "--pack_die_soft_weight")
+        .help("Packing cost of each die crossing, times the connection's criticality.")
+        .default_value("1.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    pack_grp.add_argument(args.pack_die_hard_weight, "--pack_die_hard_weight")
+        .help("Packing cost of each die crossing the budget does not allow.")
+        .default_value("100.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
     pack_grp.add_argument<bool, ParseOnOff>(args.use_attraction_groups, "--use_attraction_groups")
         .help("Whether attraction groups are used to make it easier to pack primitives in the same floorplan region together.")
         .default_value("on")

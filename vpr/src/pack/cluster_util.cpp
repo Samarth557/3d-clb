@@ -1,4 +1,5 @@
 #include "cluster_util.h"
+#include "die_budget.h"
 #include <algorithm>
 #include <unordered_set>
 
@@ -124,6 +125,8 @@ void calc_init_packing_timing(const t_packer_opts& packer_opts,
             atom_criticality[blk] = std::max(atom_criticality[blk], crit);
         }
     }
+
+    die_budget_init(packer_opts, *timing_info, prepacker);
 
     if (!packer_opts.pack_criticality_file.empty()) {
         // One line per atom connection: driver block, sink block, setup criticality of the sink pin.

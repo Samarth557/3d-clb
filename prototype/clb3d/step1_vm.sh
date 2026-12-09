@@ -27,13 +27,16 @@
 #                      ARITH=k<N>c: adds with a constant operand stay in LUTs; k<N>r: same, except ones fed
 #                      straight from a flip-flop (counters) stay on the chain; k<N>f: only adds fed straight
 #                      from a flip-flop or input go on the chain.
+#         DIEB=on      die-aware packing with a slack budget (VPR packer patch die_budget.patch; run
+#                      'bash step1_vm.sh dieb' once to apply it and rebuild). DIEB=soft: soft pull only
+#                      (margin 0); DIEB=<M>: budget margin M. Runs get _db / _dbs / _db<M>.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/${REV:-clb3d}/prototype   # REV=<commit> skips GitHub's cache
-DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}
+DIEB=${DIEB:-}; DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}
 mkdir -p $W/logs
 
 fetch() {
@@ -81,6 +84,21 @@ EOF
   ln -sfn $SRC/OpenFPGA/build/yosys $S/OpenFPGA/build/yosys
   ls -la build/openfpga/openfpga build/vtr-verilog-to-routing/vpr/vpr build/yosys/bin/yosys
   echo "== setup done $(date), disk free $(df -h ~ | tail -1 | awk '{print $4}')"
+}
+
+dieb() {  # add the die-budget packer patch to the copy's VPR and rebuild (idempotent)
+  curl -fsSL "$RAW/clb3d/die_budget.patch" -o $W/die_budget.patch || { echo "STOP: could not download die_budget.patch"; exit 1; }
+  V=$S/OpenFPGA/vtr-verilog-to-routing
+  if git -C $V apply --reverse --check $W/die_budget.patch 2>/dev/null; then
+    echo "== die_budget.patch already applied"
+  else
+    git -C $V apply --check $W/die_budget.patch || { echo "STOP: die_budget.patch does not apply"; exit 1; }
+    git -C $V apply $W/die_budget.patch && echo "== die_budget.patch applied"
+  fi
+  echo "== rebuilding OpenFPGA + VPR in the copy $(date)"
+  nice -n 10 make -C $S/OpenFPGA/build -j4 > $W/logs/build_dieb.log 2>&1 || { echo "STOP: build failed, last lines:"; tail -30 $W/logs/build_dieb.log; exit 1; }
+  $S/OpenFPGA/build/vtr-verilog-to-routing/vpr/vpr --help 2>&1 | grep -q -- --pack_die_budget || { echo "STOP: rebuilt VPR has no --pack_die_budget"; exit 1; }
+  echo "== dieb build done $(date)"
 }
 
 arith_yosys() {  # arch -> add the adder-flow step to the copy's own yosys.ys (stock kept as yosys.ys.stock)
@@ -203,9 +221,14 @@ check() {
         fi
         # h1/h0 have two CLB types; without this the packer fills only the 2-die one.
         vo=""; case $a in h1|h0|h1d|h1p|s1t) vo=" --balance_block_type_utilization on";; esac
+        # DIEB: die-aware packing with a slack budget (needs 'bash step1_vm.sh dieb' once). Only 2-die
+        # clusters are affected; runs get _db (budget + soft pull), _dbs (soft pull only), _db<M> (margin M).
+        db=""; case "$DIEB" in "") ;; on) db="_db"; vo="$vo --pack_die_budget on";;
+          soft) db="_dbs"; vo="$vo --pack_die_budget on --pack_die_budget_margin 0";;
+          *) db="_db$DIEB"; vo="$vo --pack_die_budget on --pack_die_budget_margin $DIEB";; esac
         for seed in $SEEDS; do
           sd=""; [ "$seed" != 1 ] && sd="_s$seed"
-          name=${a}_${DESIGN}_cw$CW$sfx$g$sd
+          name=${a}_${DESIGN}_cw$CW$sfx$db$g$sd
           if grep -qsE "Circuit successfully routed|Circuit is unroutable|Routing failed|Failed to route" \
                $W/logs/$name/openfpgashell.log $W/logs/$name/vpr_stdout.log; then
             echo "=== $name already done, skipping"; continue
@@ -222,6 +245,7 @@ check() {
 
 case "$1" in
   setup) setup ;;
+  dieb) dieb ;;
   check) check ;;
   report) fetch; report ;;
   *) echo "usage: bash step1_vm.sh setup|check"; exit 1 ;;

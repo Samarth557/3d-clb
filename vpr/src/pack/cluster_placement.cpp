@@ -18,6 +18,7 @@
  */
 
 #include "cluster_placement.h"
+#include "die_budget.h"
 #include "hash.h"
 #include "physical_types.h"
 #include "vpr_types.h"
@@ -253,6 +254,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
                                               molecule,
                                               it->second->pb_graph_node,
                                               primitives_list);
+                    if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(molecule, primitives_list);
 
                     // if the cost is lower than the best, or is equal to the best but this
                     // primitive is more available in the cluster mark it as the best primitive
@@ -284,6 +286,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
                                   molecule,
                                   best->second->pb_graph_node,
                                   primitives_list);
+        if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(molecule, primitives_list);
         VTR_ASSERT(cost == lowest_cost);
 
         /* take out best node and put it in flight */

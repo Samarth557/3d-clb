@@ -620,6 +620,12 @@ void SetupPackerOpts(const t_options& Options,
     PackerOpts->pack_num_moves = Options.pack_num_moves;
     PackerOpts->pack_move_type = Options.pack_move_type;
     PackerOpts->pack_criticality_file = Options.pack_criticality_file;
+    PackerOpts->pack_die_budget = Options.pack_die_budget;
+    PackerOpts->pack_die_xing_delay = Options.pack_die_xing_delay;
+    PackerOpts->pack_die_budget_margin = Options.pack_die_budget_margin;
+    PackerOpts->pack_die_hop_delay = Options.pack_die_hop_delay;
+    PackerOpts->pack_die_soft_weight = Options.pack_die_soft_weight;
+    PackerOpts->pack_die_hard_weight = Options.pack_die_hard_weight;
 }
 
 static void SetupNetlistOpts(const t_options& Options, t_netlist_opts& NetlistOpts) {

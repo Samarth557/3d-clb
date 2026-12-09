@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Paired comparisons for queue_arith.sh (3D arithmetic CLB) against the queue_stack.sh runs."""
+"""Paired comparisons for queue_arith.sh / queue_regin.sh / queue_dieb.sh (3D arithmetic CLB, die budget)
+against the queue_stack.sh runs. Pairs with no runs print n=0."""
 import re, glob, os, math
 L = os.path.expanduser("~/clb3d/logs")
 R = {}
@@ -25,6 +26,8 @@ def cmp(a, b):
 for a, b in [("h3d_ak16", "stage1"), ("h3d_ak16", "h3d"), ("h3d_ak16", "stage1_ak16"), ("stage1_ak16", "stage1"),
              ("h3d_ak16", "sb66"), ("h3d_ak32", "h3d_ak16"), ("h3d_ak32", "stage1"), ("h3d", "stage1"),
              ("h3d_ak16r", "stage1"), ("h3d_ak16r", "h3d_ak16"), ("h3d_ak16r", "stage1_ak16r"), ("stage1_ak16r", "stage1_ak16"),
-             ("h3d_ak16r", "h3d"), ("h3d_ak16r", "sb66")]:
+             ("h3d_ak16r", "h3d"), ("h3d_ak16r", "sb66"),
+             ("h3d_ak16r_db", "h3d_ak16r"), ("h3d_ak16r_db", "stage1_ak16r"), ("h3d_ak16r_db", "stage1"), ("h3d_ak16r_db", "sb66"),
+             ("h3d_ak16r_dbs", "h3d_ak16r"), ("h3d_ak16r_dbs", "stage1_ak16r"), ("h3d_ak16r_dbs", "h3d_ak16r_db")]:
     cmp(a, b)
 print("runs per config:", {c: sum(1 for k in R if k[0] == c) for c in sorted({k[0] for k in R})})
