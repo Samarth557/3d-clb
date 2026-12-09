@@ -2188,6 +2188,12 @@ argparse::ArgumentParser create_arg_parser(const std::string& prog_name, t_optio
         .default_value("100.0")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
+    pack_grp.add_argument(args.pack_die_fill_weight, "--pack_die_fill_weight")
+        .help("With --pack_die_budget: cost of putting an atom in the emptier half of a 2-die cluster while the"
+              " other half is fuller, so halves fill one at a time (0 = off).")
+        .default_value("0.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
     pack_grp.add_argument<bool, ParseOnOff>(args.use_attraction_groups, "--use_attraction_groups")
         .help("Whether attraction groups are used to make it easier to pack primitives in the same floorplan region together.")
         .default_value("on")

@@ -503,3 +503,31 @@ memory), geomean CP in ns. softmax/spmv 50x50, conv_layer_hls 60x60 (it needs mo
 VM: queue_dieb.sh (commit 97229e76, pinned to c06234d1): applies die_budget.patch to ~/LaZagna_split and rebuilds, then
 h3d + k16r with DIEB=on and DIEB=soft, 14 designs x 3 seeds (84 runs, ~12 h), comparison + packing crossings + hop dumps.
 Local flow: prototype/clb3d/local/ (README there).
+
+### Round 2 (2026-12-09, after S asked about direct connections)
+- Where the crossings are: every paid crossing on the local h3d critical paths (86 of them over 9 runs) is at the CLB
+  output pin (output on die 1 driving a die-0 wire through the inter-layer driver, 0.323 vs 0.186 ns); 6 more are at an
+  input pin (0.243 vs 0.106). None go through the 3D SB. The VM paths show the same.
+- Why VTR direct connections don't fix it: a `<direct>` joins one pin to one pin at a fixed offset (carry-chain style),
+  while the critical nets run between arbitrary clusters; the two dies of one h3d tile already have a vertical direct
+  link (the 4-wire bundle); any vertical link still pays the 137 ps physical crossing (cheaper would mean editing switch
+  delays, outside the golden rule, and `<directlist>` is outside it too).
+- Fill one half at a time (`--pack_die_fill_weight`): no change in crossings. Dropped.
+- Diagnosis: of the 1221 budget-tight connections that still cross on conv_layer_hls, 517 are inside one cluster and 704
+  between clusters. In both cases the right die had no free slot when the second LUT was packed.
+- Strict budget (`--pack_die_hard_weight -1`): the packer refuses a primitive that breaks a budget-tight connection
+  (unless the cluster is empty), so that LUT waits for a later cluster. Tight crossings 1221 -> 309, but 16% more CLBs.
+
+| Geomean CP, ns (3 seeds) | h3d | + budget | + strict | + strict, margin 2 | stage1 |
+| --- | --- | --- | --- | --- | --- |
+| softmax | 7.81 | 7.79 | **7.55** | 7.65 | 7.64 |
+| spmv | 6.29 | **6.06** | 6.15 | 6.15 | 5.93 |
+| conv_layer_hls (strict: 2 seeds) | 15.85 | **15.28** | 16.69 | 17.73 | 18.21 |
+| die changes on the CP (softmax / spmv / conv) | 5 / 3.3 / 11.3 | 4 / 3.7 / 7.3 | 4.7 / 2.3 / 5 | 4 / 2.3 / 6 | 1 / 0.7 / 0.3 |
+
+- Strict helps softmax (-3.2% vs h3d, now level with stage1) but costs conv_layer_hls +5% (more, emptier clusters,
+  WL +5%). Packer-side rules have reached their limit: every way of forcing the die inside greedy packing trades
+  crossings for cluster fill.
+- Proposed next step: half-cluster pairing. Pack 10-LUT half-clusters (each fully on one die, like stage1's CLB, which
+  has 0-1 crossings on the CP), then give each half-cluster a die with a timing-driven, balanced two-way split, and pair one
+  die-0 half with one die-1 half per tile. Clusters stay full, and every crossing becomes a chosen one.

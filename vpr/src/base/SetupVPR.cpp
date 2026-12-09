@@ -626,6 +626,7 @@ void SetupPackerOpts(const t_options& Options,
     PackerOpts->pack_die_hop_delay = Options.pack_die_hop_delay;
     PackerOpts->pack_die_soft_weight = Options.pack_die_soft_weight;
     PackerOpts->pack_die_hard_weight = Options.pack_die_hard_weight;
+    PackerOpts->pack_die_fill_weight = Options.pack_die_fill_weight;
 }
 
 static void SetupNetlistOpts(const t_options& Options, t_netlist_opts& NetlistOpts) {

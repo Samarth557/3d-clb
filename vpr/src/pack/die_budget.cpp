@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string>
+#include <array>
 #include <deque>
 #include <limits>
 #include <unordered_map>
@@ -14,6 +15,7 @@
 #include "cluster_placement.h"
 #include "timing_info.h"
 #include "vtr_log.h"
+#include "vpr_utils.h"
 
 namespace {
 
@@ -24,11 +26,14 @@ struct DieBudget {
     float xing_model = 137e-12; // the crossing in the packer's own delay units (see die_budget_init)
     float soft_weight = 1.0;   // per crossing, times criticality
     float hard_weight = 100.0; // per crossing the budget does not allow
+    float fill_weight = 0.0;   // per choice of the emptier half while the other half is fuller (fill halves one at a time)
     size_t max_fanout = 64;    // skip larger nets (resets, enables): they are not timing paths
     vtr::vector<AtomPinId, float> crit;   // sink pin -> setup criticality
     vtr::vector<AtomPinId, char> tight;   // sink pin -> 1 if its budget does not allow a crossing
     std::unordered_map<const t_pb_type*, bool> multi_die; // root pb_type -> spans >1 layer
-    long long n_calls = 0, n_penalised = 0;
+    long long n_calls = 0, n_penalised = 0, n_refused = 0;
+    bool strict = false;
+    std::unordered_map<const void*, std::array<int, 2>> used; // cluster -> primitives used per die
 };
 
 DieBudget g_db;
@@ -54,6 +59,12 @@ int atom_die(AtomBlockId blk) {
     return pb_graph_node_layer_offset(*node);
 }
 
+const t_pb* root_pb(AtomBlockId blk) {
+    const t_pb* pb = g_vpr_ctx.atom().lookup.atom_pb(blk);
+    while (pb && pb->parent_pb) pb = pb->parent_pb;
+    return pb;
+}
+
 bool is_comb(const AtomNetlist& nl, AtomBlockId blk) {
     return nl.block_type(blk) == AtomBlockType::BLOCK && nl.block_clock_pins(blk).empty();
 }
@@ -74,6 +85,9 @@ void die_budget_init(const t_packer_opts& opts, const SetupTimingInfo& timing_in
     g_db.margin = opts.pack_die_budget_margin;
     g_db.soft_weight = opts.pack_die_soft_weight;
     g_db.hard_weight = opts.pack_die_hard_weight;
+    g_db.fill_weight = opts.pack_die_fill_weight;
+    g_db.strict = opts.pack_die_hard_weight < 0;   // negative hard weight = strict (refuse)
+    if (g_db.strict) g_db.hard_weight = 100.0;
     // The packer's timing model charges every routed connection the same inter-cluster delay (about
     // 1.9 ns here), while a real routed hop costs pack_die_hop_delay (~0.57 ns on the VM). Slack is in
     // the packer's units, so the crossing is scaled the same way before it is compared with a share.
@@ -167,14 +181,26 @@ void die_budget_init(const t_packer_opts& opts, const SetupTimingInfo& timing_in
                 q(0.01), q(0.10), q(0.25), q(0.50), q(0.75), q(0.90));
     }
     VTR_LOG("Die budget: worst packer slack %.3f ns (pre-pack estimate)\n", worst * 1e9);
+    VTR_LOG("Die budget: fill weight %g\n", g_db.fill_weight);
     VTR_LOG("Die budget: on, crossing %g ps (%g ps in packer units: hop %g ps vs model %g ps), margin %g, soft %g, hard %g: %lld of %lld connections may not cross dies\n",
             g_db.xing * 1e12, g_db.xing_model * 1e12, opts.pack_die_hop_delay * 1e12, opts.inter_cluster_net_delay * 1e12, g_db.margin, g_db.soft_weight, g_db.hard_weight, n_tight, n_conn);
 }
 
-float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list) {
+void die_budget_cluster_new(const void* cluster) {
+    if (g_db.on) g_db.used[cluster] = {0, 0};
+}
+
+void die_budget_commit(const void* cluster, const t_pb_graph_node* primitive) {
+    if (!g_db.on || !spans_dies(primitive)) return;
+    int die = pb_graph_node_layer_offset(*primitive);
+    if (die == 0 || die == 1) g_db.used[cluster][die]++;
+}
+
+float die_budget_penalty(const void* cluster, const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list) {
     if (!g_db.on) return 0.f;
     const AtomNetlist& nl = g_vpr_ctx.atom().nlist;
     float cost = 0.f;
+    int n_forbidden = 0;
     int size = get_array_size_of_molecule(molecule);
     g_db.n_calls++;
     for (int i = 0; i < size; i++) {
@@ -182,11 +208,18 @@ float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const
         const t_pb_graph_node* prim = primitives_list[i];
         if (!blk || !prim || !spans_dies(prim)) continue;
         int die = pb_graph_node_layer_offset(*prim);
+        if (g_db.fill_weight > 0.f && (die == 0 || die == 1)) {
+            // Fill one half (die) at a time: the first atoms pick a die by their neighbours, the rest of
+            // that group follows into the same half, and only then does the other half start.
+            auto it = g_db.used.find(cluster);
+            if (it != g_db.used.end() && it->second[die] < it->second[1 - die]) cost += g_db.fill_weight;
+        }
         auto charge = [&](AtomBlockId other, AtomPinId sink) {
             if (other == blk) return;
             int od = atom_die(other);
             if (od < 0 || od == die) return;
             cost += g_db.soft_weight * g_db.crit[sink] + (g_db.tight[sink] ? g_db.hard_weight : 0.f);
+            if (g_db.tight[sink]) n_forbidden++;
         };
         for (AtomPinId p : nl.block_input_pins(blk)) {   // drivers of this atom
             AtomNetId n = nl.pin_net(p);
@@ -200,6 +233,14 @@ float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const
         }
     }
     if (cost > 0.f) g_db.n_penalised++;
+    if (g_db.strict && n_forbidden > 0) {
+        // Strict budget: refuse a primitive that breaks a budget-tight connection, unless the cluster is still
+        // empty (its seed always packs). The packer then tries other molecules for this cluster, and the
+        // refused one joins a later cluster where its die has room.
+        auto it = g_db.used.find(cluster);
+        bool empty = it == g_db.used.end() || (it->second[0] == 0 && it->second[1] == 0);
+        if (!empty) { g_db.n_refused++; return HUGE_POSITIVE_FLOAT; }
+    }
     static const char* dbg = getenv("DIEB_DEBUG");
     if (dbg && size > 0 && molecule->atom_block_ids[molecule->root]) {
         const std::string& nm = nl.block_name(molecule->atom_block_ids[molecule->root]);
@@ -212,7 +253,7 @@ float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const
 
 void die_budget_report() {
     const AtomNetlist& nl = g_vpr_ctx.atom().nlist;
-    long long both = 0, cross = 0, cross_tight = 0, tight = 0;
+    long long both = 0, cross = 0, cross_tight = 0, tight = 0, tight_same = 0, tight_other = 0;
     double crit_sum_cross = 0;
     bool have = !g_db.tight.empty();
     for (AtomNetId net : nl.nets()) {
@@ -226,6 +267,10 @@ void die_budget_report() {
             bool t = have && g_db.tight[s];
             tight += t;
             if (sd != dd) {
+                if (t) {
+                    bool same = root_pb(nl.pin_block(nl.net_driver(net))) == root_pb(nl.pin_block(s));
+                    (same ? tight_same : tight_other)++;
+                }
                 cross++;
                 cross_tight += t;
                 if (have) crit_sum_cross += g_db.crit[s];
@@ -239,6 +284,7 @@ void die_budget_report() {
         VTR_LOG("; %lld of %lld budget-tight connections cross; mean criticality of crossing connections %.3f",
                 cross_tight, tight, cross ? crit_sum_cross / cross : 0.0);
     VTR_LOG("\n");
+    if (have) VTR_LOG("Die crossings: budget-tight crossings inside one cluster %lld, between clusters %lld\n", tight_same, tight_other);
     if (g_db.on)
-        VTR_LOG("Die budget: %lld of %lld primitive choices carried a die penalty\n", g_db.n_penalised, g_db.n_calls);
+        VTR_LOG("Die budget: %lld of %lld primitive choices carried a die penalty, %lld refused (strict)\n", g_db.n_penalised, g_db.n_calls, g_db.n_refused);
 }

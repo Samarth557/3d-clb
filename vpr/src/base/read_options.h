@@ -118,6 +118,7 @@ struct t_options {
     argparse::ArgValue<float> pack_die_hop_delay;
     argparse::ArgValue<float> pack_die_soft_weight;
     argparse::ArgValue<float> pack_die_hard_weight;
+    argparse::ArgValue<float> pack_die_fill_weight;
     argparse::ArgValue<bool> use_attraction_groups;
     argparse::ArgValue<int> pack_num_moves;
     argparse::ArgValue<std::string> pack_move_type;

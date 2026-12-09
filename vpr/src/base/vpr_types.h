@@ -881,6 +881,7 @@ struct t_packer_opts {
     float pack_die_hop_delay = 0.57e-9; ///<Delay of a typical routed connection (OPIN to IPIN), to scale the crossing into packer units [s]
     float pack_die_budget_margin = 1.0; ///<A connection may cross dies only if its slack share >= margin * crossing delay
     float pack_die_soft_weight = 1.0;  ///<Cost per die crossing, times criticality
+    float pack_die_fill_weight = 0.0; ///<Cost of starting the emptier half of a 2-die cluster while the other is fuller
     float pack_die_hard_weight = 100.0; ///<Cost per die crossing the budget does not allow
     std::string pack_criticality_file; ///<If not empty, write each connection's setup criticality from the packer's timing analysis here
 };

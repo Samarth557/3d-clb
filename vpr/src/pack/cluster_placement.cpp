@@ -163,6 +163,7 @@ t_intra_cluster_placement_stats* alloc_and_load_cluster_placement_stats(t_logica
     set_mode_cluster_placement_stats(cluster_placement_stats,
                                      cluster_type->pb_graph_head,
                                      cluster_mode);
+    die_budget_cluster_new(cluster_placement_stats);
     return cluster_placement_stats;
 }
 
@@ -254,7 +255,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
                                               molecule,
                                               it->second->pb_graph_node,
                                               primitives_list);
-                    if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(molecule, primitives_list);
+                    if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(cluster_placement_stats, molecule, primitives_list);
 
                     // if the cost is lower than the best, or is equal to the best but this
                     // primitive is more available in the cluster mark it as the best primitive
@@ -286,7 +287,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
                                   molecule,
                                   best->second->pb_graph_node,
                                   primitives_list);
-        if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(molecule, primitives_list);
+        if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(cluster_placement_stats, molecule, primitives_list);
         VTR_ASSERT(cost == lowest_cost);
 
         /* take out best node and put it in flight */
@@ -393,6 +394,7 @@ void commit_primitive(t_intra_cluster_placement_stats* cluster_placement_stats,
     cur = cluster_placement_stats->get_pb_graph_node_placement_primitive(primitive);
     VTR_ASSERT(cur->valid == true);
 
+    die_budget_commit(cluster_placement_stats, primitive);
     cur->valid = false;
     incr_cost = -0.01; /* cost of using a node drops as its neighbours are used, this drop should be small compared to scarcity values */
 

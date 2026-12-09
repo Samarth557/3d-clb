@@ -35,7 +35,11 @@ void die_budget_init(const t_packer_opts& packer_opts, const SetupTimingInfo& ti
 bool die_budget_enabled();
 
 /// Extra cost of placing the molecule's atoms at these primitives (0 when off).
-float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list);
+float die_budget_penalty(const void* cluster, const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list);
+
+/// A new cluster's placement stats were allocated / a primitive was committed in it (for --pack_die_fill_weight).
+void die_budget_cluster_new(const void* cluster);
+void die_budget_commit(const void* cluster, const t_pb_graph_node* primitive);
 
 /// After packing: log how many connections cross dies, split by whether the budget allowed it.
 void die_budget_report();
