@@ -11,7 +11,7 @@
 # Restartable (finished runs are skipped). About 84 runs, ~12 h.
 set -u
 cd ~
-REVX=__REV__
+REVX=5da70bd8a54648712f7c4d52849568d73e45d314
 for f in step1_vm.sh vm_arith.py vm_xdie.py; do
   curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/$REVX/prototype/clb3d/$f -o ~/$f || { echo "STOP: download $f"; exit 1; }
 done
