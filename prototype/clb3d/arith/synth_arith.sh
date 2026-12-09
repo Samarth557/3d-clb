@@ -22,6 +22,11 @@ mac="maccmap"; [ "${MACCU:-0}" = 1 ] && mac="maccmap -unmap; alumacc"
 # SURG=1: only two-input adds/subtracts at least MINW bits wide go on the chain; everything else
 # (comparators, narrow adds, multi-operand sums) goes through LaZagna's stock path unchanged
 sel=""; if [ "${SURG:-0}" = 1 ]; then cmp="select -set wide t:\$add t:\$sub r:Y_WIDTH>=$minw"; sel="@wide"; mac=""; fi
+# FFONLY=1: only adds fed straight from a flip-flop go on the chain (mid-path adds, e.g. inside float units, stay in LUTs)
+if [ "${FFONLY:-0}" = 1 ]; then
+  pre="select -set ffq t:\$*dff* %co1:+[Q] w:* %i i:* %u; select -set ffalu @ffq %co1:+[A,B] t:\$alu %i; techmap -map ALUCHAINFILE -D SEG=$seg -D MINW=$minw -D NOCONST=0 -D NOBRK=0 @ffalu"
+  XDEF="-D NOCONST=0 -D NOBRK=0 -D NOCHAIN=1"
+fi
 A=$(cd "$(dirname "$0")" && pwd); LZ=${LZ:-$HOME/LaZagna}; D=$LZ/task/designs
 o=${n}_s$seg$tag
 sed -e "s#\${READ_VERILOG_OPTIONS}#-nolatches#; s#\${VERILOG_FILES}#$v#; s#\${YOSYS_BRAM_CELL_SIM}#$D/bram_cell_sim.v#; s#\${TOP_MODULE}#$top#g; s#\${YOSYS_DSP_MAP}#$D/dsp_map.v#; s#\${YOSYS_BRAM_TXT}#$D/bram.txt#; s#\${YOSYS_BRAM_MAP}#$D/bram_map.v#; s#\${OUTPUT_BLIF}#$o.blif#; s#\${ALU_CHAIN}#$A/alu_chain.v#; s#\${ADDER_BB}#$A/adder_bb.v#; s#\${SEG}#$seg#; s#\${MINW}#$minw ${XDEF}#; s#\${CMP_LUT}#$cmp#; s#\${MACCMAP}#$mac#; s#\${ALU_SEL}#$sel#; s#\${ALU_PRE}#$pre#; s#ALUCHAINFILE#$A/alu_chain.v#" "$A/yosys_arith.ys" > $o.ys

@@ -6,6 +6,9 @@
 `ifndef NOCONST
 `define NOCONST 0
 `endif
+`ifndef NOCHAIN
+`define NOCHAIN 0
+`endif
 `ifndef NOBRK
 `define NOBRK 0
 `endif
@@ -35,7 +38,7 @@ module _80_alu_chain (A, B, CI, BI, X, Y, CO);
   localparam A_CONST = &(_TECHMAP_CONSTMSK_A_ | {A_WIDTH{1'b0}});
   localparam B_CONST = &(_TECHMAP_CONSTMSK_B_ | {B_WIDTH{1'b0}});
   wire _TECHMAP_FAIL_ = (Y_WIDTH < `MINW) || (`NOCONST && (A_CONST || B_CONST))
-                        || (`NOBRK && Y_WIDTH > `SEG - 2);
+                        || (`NOBRK && Y_WIDTH > `SEG - 2) || `NOCHAIN;   // NOCHAIN: second pass of FFONLY leaves all in LUTs
   wire [Y_WIDTH-1:0] AA, BB;
   wire [Y_WIDTH-1:0] B0;
   // extend (sign or zero) or cut A and B to Y_WIDTH; plain Verilog, no internal $pos cell

@@ -408,3 +408,11 @@ Fixes for VM yosys 0.45: primitive renamed clb3d_adder, no internal $pos. 100x10
 - NOBRK dropped: it removes every add of stereovision2 and bgm (all wider than 18 bits).
 - k16r gives the same netlist as k16 for softmax, spmv, stereovision2, conv_layer_hls; robot_rl keeps its 32-bit counters on the chain (k16r = k16 adders, LUT noise only). 3D vs 2D with k16r: -8.1%.
 - VM: queue_regin.sh (commit bcaf1766): h3d + stage1 ARITH=k16r, 14 designs x 3 seeds, plus hop-by-hop critical-path dumps for softmax/attention/conv_layer_hls.
+
+## Local: adder rule FFONLY (k16f) (2026-12-09)
+
+- FFONLY: only adds fed straight from a flip-flop or an input go on the chain; mid-path adds (inside float units) stay in LUTs. step1_vm.sh ARITH=k16f.
+- 5 designs, 50x50, 3 seeds, CP vs stage1: h3da k16f -5.4% (k16r -8.8%): robot_rl 11.66 vs 10.16 ns, stereovision2 12.54 vs 11.93 (loses 2,600 of 3,540 adders). 2D CLB (stage1a) k16f -4.3%, so 3D vs 2D with k16f only -1.2%.
+- conv_layer_hls 75x75, 3 seeds: h3d 13.83, h3da k16 14.15, h3da k16f 13.09 ns (-7.5% vs k16). Mid-path float adds are what hurt conv_layer_hls.
+- Kept k16r as the main rule; k16f is a per-design option, not a general rule.
+- VM and local VPR are the same build (5abd3acaa + split patch, MAP lookahead, delta place delay model), so the softmax gap is not a tool-version difference.

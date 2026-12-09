@@ -25,7 +25,8 @@
 #                      ARITH=k<N> sets the width; ARITH=k<N>u also splits multi-operand sums;
 #                      ARITH=s<N> chains only two-input adds of >= N bits, all else stock. Runs get _a<ARITH>.
 #                      ARITH=k<N>c: adds with a constant operand stay in LUTs; k<N>r: same, except ones fed
-#                      straight from a flip-flop (counters) stay on the chain.
+#                      straight from a flip-flop (counters) stay on the chain; k<N>f: only adds fed straight
+#                      from a flip-flop or input go on the chain.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
@@ -100,10 +101,14 @@ else:                         # comparators to LUT trees, adds of >= minw bits o
              "maccmap -unmap; alumacc" if "u" in flags else "maccmap"]
 block += ["opt -nodffe -nosdff"]
 nc = 1 if ("c" in flags or "r" in flags) else 0
-if "r" in flags:              # adds fed straight from a flip-flop keep the chain even with a constant operand
-    block += ["select -set ffq t:$*dff* %co1:+[Q] w:* %i", "select -set ffalu @ffq %co1:+[A,B] t:$alu %i",
+if "r" in flags or "f" in flags:   # adds fed straight from a flip-flop (f: or an input) keep the chain
+    block += ["select -set ffq t:$*dff* %co1:+[Q] w:* %i" + (" i:* %u" if "f" in flags else ""),
+              "select -set ffalu @ffq %co1:+[A,B] t:$alu %i",
               f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw} -D NOCONST=0 @ffalu"]
-block += [f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw} -D NOCONST={nc}"]
+if "f" in flags:              # f: only those; every other add stays in LUTs
+    block += [f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw} -D NOCHAIN=1"]
+else:
+    block += [f"techmap -map {w}/alu_chain.v -D SEG={seg} -D MINW={minw} -D NOCONST={nc}"]
 s = open(src).read()
 assert s.count("\ntechmap\nalumacc\n") == 1, "stock yosys.ys layout changed"
 s = s.replace("\ntechmap\nalumacc\n", "\n# --- clb3d adder flow ---\n" + "\n".join(block) + "\ntechmap\nalumacc\n")
