@@ -391,3 +391,20 @@ Fixes for VM yosys 0.45: primitive renamed clb3d_adder, no internal $pos. 100x10
 - Per design vs stage1: stereovision2 -24.9, conv_layer -18.4, robot_rl -8.9, dnnweaver -8.3, bwave -5.7; losses conv_layer_hls +17.4, softmax +11.7, bgm +10.9, attention +9.8, spmv +6.3.
 - Adders hurt bgm (+13 vs h3d) and conv_layer_hls (+14, short float adds); help stereovision2 (-25), conv_layer (-17), dnnweaver (-17).
 - CP breakdown (share of CP): die changes on wires are 19% of CP on h3d softmax (4.3-5.0 per path), 16-18% attention, 21% conv_layer_hls, 15% dnnweaver; stage1 0% (softmax, attention, conv_layer_hls). The remaining h3d losses come from wire die crossings, not the adders.
+
+## Local: VM delays and the refined adder rule (2026-12-09)
+
+- VM vs local delays: LaZagna's flow rewrites switch delays (delay ratio 0.739 of L4_driver). The only real change is the 3D SB switch, 323 ps -> 69 ps; the other inter-layer switches already matched. Local copies with this change are *dr archs (work/tools/mkdr.py). (The "_vp_0.739" in VM run names is this delay ratio, not vertical connectivity.)
+- softmax (yosys 0.45 netlist), 3 seeds, h3d vs stage1: 50x50 old delays 6.87 vs 7.79 ns; 50x50 VM delays 7.07 vs 7.55; 100x100 at CW150, seed 1, 7.00 vs 7.30. h3d still wins locally (VM: h3d +13%). Locally the critical path has 0-1 paid wire die changes; the VM reports 4-6, so the softmax loss is not reproduced and needs the VM's own paths (vm_xdie.py).
+- Note on the VM breakdown: cpbreak's "xdie" adds the full delay of each wire entered from the other die, not only the crossing extra (~0.137 ns). So the 15-21% "xdie" share overstates the crossing cost; 4-6 crossings cost about 0.55-0.8 ns extra.
+- Adder rule. bgm's critical path runs through a 24-bit "+1" rounding incrementer in a float multiplier, which went on the chain and crossed a segment break. New synthesis options (alu_chain.v): NOCONST (adds with a constant operand stay in LUTs), NOBRK (adds needing more than one segment stay in LUTs), REGIN (NOCONST, except adds fed straight from a flip-flop, such as counters).
+
+| h3da (3D CLB), 50x50, 3 seeds | robot_rl | bgm | 5-design CP vs stage1 |
+| --- | --- | --- | --- |
+| k16 (all adds >= 16 bits) | 10.16 | 20.60 | -8.3% |
+| k16c (NOCONST) | 10.56 | 18.99 | -9.1% |
+| k16r (REGIN) | 10.45 | 19.45 | -8.8% |
+
+- NOBRK dropped: it removes every add of stereovision2 and bgm (all wider than 18 bits).
+- k16r gives the same netlist as k16 for softmax, spmv, stereovision2, conv_layer_hls; robot_rl keeps its 32-bit counters on the chain (k16r = k16 adders, LUT noise only). 3D vs 2D with k16r: -8.1%.
+- VM: queue_regin.sh (commit bcaf1766): h3d + stage1 ARITH=k16r, 14 designs x 3 seeds, plus hop-by-hop critical-path dumps for softmax/attention/conv_layer_hls.
