@@ -11,10 +11,10 @@
 # Order: build (~30-60 min), budget + layer pass, layer pass, budget alone. ~154 runs, about a day.
 # Partial results any time: python3 ~/vm_arith.py
 #   tmux new -s all 'bash ~/queue_all.sh 2>&1 | tee ~/clb3d/queue_all.log'
-# Restartable (finished runs and finished layer passes are skipped).
+# Restartable (finished runs and finished layer passes are skipped). Rerun 2026-12-10: LP pack/route net-name fix.
 set -u
 cd ~
-REVX=c763e821a6a0deab4580b3fe5e516f3fe0b456ef
+REVX=d7b595d03e3d2201c14b44c1269a4f6e05c4ecb0
 for f in step1_vm.sh vm_arith.py vm_xdie.py; do
   curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/$REVX/prototype/clb3d/$f -o ~/$f || { echo "STOP: download $f"; exit 1; }
 done
