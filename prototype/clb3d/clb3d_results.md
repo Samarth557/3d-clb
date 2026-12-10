@@ -626,3 +626,11 @@ place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste fro
 - On those 4 designs: _lp vs h3d_ak16r -0.2% (+-2.9) (softmax +3.5, reduction -6.9); _db_lp vs h3d_ak16r +0.2% (+-4.0)
   (softmax -1.9). Too few designs to judge.
 - _dbs n=0 is expected: queue_all dropped the soft-only runs.
+- Why 10 designs failed: VPR "`.blif and .net do not match, unknown net ...bram_map.v:33...`". LaZagna runs each job in
+  its own /tmp copy of task/, and yosys writes the map file's path into some net names, so the pack run and the
+  route run named those nets differently. Only designs with block RAM hit it (softmax, reduction_layer, bgm,
+  stereovision2 have none). Fix (commit d7b595d0): with LP=1, yosys.ys uses the fixed ~/LaZagna_split/task/designs
+  paths of the same map files; layer-pass files move to ~/clb3d/lp2/. queue_all.sh (commit e3c392ec) reruns only
+  the missing runs.
+- Softmax hop dump (seed 1): critical-path paid die changes h3d 5, budget 4, layer pass 1, budget + layer pass 2;
+  arrival 7.92 (budget) / 7.77 (lp) / 7.41 ns (db_lp). VM template confirmed: input_inter_die_switch_name="ipin_inter_layer_cblock".
