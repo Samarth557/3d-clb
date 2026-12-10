@@ -607,8 +607,10 @@ About 60-80% of clusters change.
 - No VPR change is needed for the pass itself beyond the criticality file (already in the VM build) and the budget
   column (current die_budget.patch).
 
-### VM run (queue_lp.sh, commit 8df286d9, pins c763e821)
-Rebuilds VPR with the current die_budget.patch (`step1_vm.sh dieb` now resets to clean 5abd3acaa + vtr-split.patch
-first, so an older die_budget.patch is replaced), then h3d k16r with `LP=1` and with `DIEB=on LP=1`, 14 designs x 3
-seeds (~112 runs, ~16 h). `step1_vm.sh LP=1` = pack run `<name>_lpk` writing ~/clb3d/lp/<name>/crit.tsv, layer pass,
-then the seeds place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste from here)/,$p' ~/clb3d/queue_lp.log`.
+### VM run (queue_all.sh: budget, layer pass, both; replaces queue_dieb.sh and queue_lp.sh)
+S had not run queue_dieb yet, so everything goes in one queue. It prints the VM template's input-pin crossing switch,
+rebuilds VPR with the current die_budget.patch (`step1_vm.sh dieb` now resets to clean 5abd3acaa + vtr-split.patch
+first, so an older die_budget.patch is replaced), then h3d k16r with `DIEB=on LP=1`, `LP=1` and `DIEB=on`, 14 designs
+x 3 seeds each (~154 runs, about a day). Baselines are the h3d_ak16r / stage1_ak16r / stage1 / sb66 runs already on
+the VM. `step1_vm.sh LP=1` = pack run `<name>_lpk` writing ~/clb3d/lp/<name>/crit.tsv, layer pass, then the seeds
+place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste from here)/,$p' ~/clb3d/queue_all.log`.
