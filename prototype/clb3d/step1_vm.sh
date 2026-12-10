@@ -30,19 +30,22 @@
 #         DIEB=on      die-aware packing with a slack budget (VPR packer patch die_budget.patch; run
 #                      'bash step1_vm.sh dieb' once to apply it and rebuild). DIEB=soft: soft pull only
 #                      (margin 0); DIEB=<M>: budget margin M. Runs get _db / _dbs / _db<M>.
+#         LP=1         layer pass (needs the dieb build): pack once with the criticality file, re-assign
+#                      LUTs between the two dies of each h3d cluster (pair/h3d_layer_pass.py), then
+#                      place+route that netlist. Runs get _lp; the pack run is <name>_lpk, files in ~/clb3d/lp/.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/${REV:-clb3d}/prototype   # REV=<commit> skips GitHub's cache
-DIEB=${DIEB:-}; DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}
+DIEB=${DIEB:-}; DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}; LP=${LP:-0}
 mkdir -p $W/logs
 
 fetch() {
   cd $W
   for f in clb3d/make_clb3d_archs.py clb3d/clb3d_report.py clb3d/vtr-split.patch lazagna/openfpga-lazagna.patch \
-           clb3d/add_arith.py clb3d/arith/alu_chain.v clb3d/arith/adder_bb.v; do
+           clb3d/add_arith.py clb3d/arith/alu_chain.v clb3d/arith/adder_bb.v clb3d/pair/h3d_layer_pass.py; do
     curl -fsSL "$RAW/$f" -o "$(basename $f)" || { echo "STOP: could not download $f"; exit 1; }
   done
   echo "downloaded scripts and patches to $W"
@@ -87,11 +90,14 @@ EOF
 }
 
 dieb() {  # add the die-budget packer patch to the copy's VPR and rebuild (idempotent)
+  fetch
   curl -fsSL "$RAW/clb3d/die_budget.patch" -o $W/die_budget.patch || { echo "STOP: could not download die_budget.patch"; exit 1; }
   V=$S/OpenFPGA/vtr-verilog-to-routing
   if git -C $V apply --reverse --check $W/die_budget.patch 2>/dev/null; then
     echo "== die_budget.patch already applied"
-  else
+  else   # an older die_budget.patch may be in: go back to clean 5abd3acaa + vtr-split.patch first
+    git -C $V checkout -q -- . && git -C $V clean -fdq -- libs vpr utils
+    git -C $V apply $W/vtr-split.patch || { echo "STOP: vtr-split.patch does not apply"; exit 1; }
     git -C $V apply --check $W/die_budget.patch || { echo "STOP: die_budget.patch does not apply"; exit 1; }
     git -C $V apply $W/die_budget.patch && echo "== die_budget.patch applied"
   fi
@@ -226,9 +232,26 @@ check() {
         db=""; case "$DIEB" in "") ;; on) db="_db"; vo="$vo --pack_die_budget on";;
           soft) db="_dbs"; vo="$vo --pack_die_budget on --pack_die_budget_margin 0";;
           *) db="_db$DIEB"; vo="$vo --pack_die_budget on --pack_die_budget_margin $DIEB";; esac
+        # LP=1: layer pass. Pack once (writes the packer's criticality file), move LUTs between the two
+        # halves (= dies) of each 2-die cluster with h3d_layer_pass.py, then place+route that netlist.
+        lp=""
+        if [ "$LP" = 1 ]; then
+          lp="_lp"; pk=${a}_${DESIGN}_cw$CW$sfx${db}_lpk$g; L=$W/lp/$pk; mkdir -p $L
+          if [ ! -s $L/lp.net ]; then
+            arith_yosys $a
+            pv="$vo"; [ -z "$DIEB" ] && pv="$vo --pack_die_budget on --pack_die_soft_weight 0 --pack_die_hard_weight 0"  # same packing, budget flags only
+            run $pk "{lazagna_root}/arch_files/templates/dsp_bram/clb3d/clb3d_$a$sfx.xml" 1 "$pv --pack --pack_criticality_file $L/crit.tsv"
+            n=$(ls $W/logs/$pk/*.net.gz 2>/dev/null | head -1)
+            [ -n "$n" ] && [ -s $L/crit.tsv ] || { echo "SKIP: pack run $pk left no .net or crit.tsv"; continue; }
+            zcat $n > $L/pack.net
+            python3 $W/h3d_layer_pass.py $L/pack.net $L/crit.tsv $L/lp.net > $L/pass.log 2>&1 || { echo "SKIP: layer pass failed, see $L/pass.log"; continue; }
+            rm -f $L/pack.net
+          fi
+          vo="$vo --net_file $L/lp.net --place --route --verify_file_digests off"
+        fi
         for seed in $SEEDS; do
           sd=""; [ "$seed" != 1 ] && sd="_s$seed"
-          name=${a}_${DESIGN}_cw$CW$sfx$db$g$sd
+          name=${a}_${DESIGN}_cw$CW$sfx$db$lp$g$sd
           if grep -qsE "Circuit successfully routed|Circuit is unroutable|Routing failed|Failed to route" \
                $W/logs/$name/openfpgashell.log $W/logs/$name/vpr_stdout.log; then
             echo "=== $name already done, skipping"; continue

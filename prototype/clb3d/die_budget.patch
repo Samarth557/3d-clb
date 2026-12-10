@@ -1,8 +1,8 @@
 diff --git a/vpr/src/base/SetupVPR.cpp b/vpr/src/base/SetupVPR.cpp
-index 8b71921d..f325314f 100644
+index 8b71921d..30bfa555 100644
 --- a/vpr/src/base/SetupVPR.cpp
 +++ b/vpr/src/base/SetupVPR.cpp
-@@ -620,6 +620,12 @@ void SetupPackerOpts(const t_options& Options,
+@@ -620,6 +620,13 @@ void SetupPackerOpts(const t_options& Options,
      PackerOpts->pack_num_moves = Options.pack_num_moves;
      PackerOpts->pack_move_type = Options.pack_move_type;
      PackerOpts->pack_criticality_file = Options.pack_criticality_file;
@@ -12,14 +12,15 @@ index 8b71921d..f325314f 100644
 +    PackerOpts->pack_die_hop_delay = Options.pack_die_hop_delay;
 +    PackerOpts->pack_die_soft_weight = Options.pack_die_soft_weight;
 +    PackerOpts->pack_die_hard_weight = Options.pack_die_hard_weight;
++    PackerOpts->pack_die_fill_weight = Options.pack_die_fill_weight;
  }
  
  static void SetupNetlistOpts(const t_options& Options, t_netlist_opts& NetlistOpts) {
 diff --git a/vpr/src/base/read_options.cpp b/vpr/src/base/read_options.cpp
-index 6e115fc1..186d5484 100644
+index 6e115fc1..8dddd1d8 100644
 --- a/vpr/src/base/read_options.cpp
 +++ b/vpr/src/base/read_options.cpp
-@@ -2154,6 +2154,40 @@ argparse::ArgumentParser create_arg_parser(const std::string& prog_name, t_optio
+@@ -2154,6 +2154,46 @@ argparse::ArgumentParser create_arg_parser(const std::string& prog_name, t_optio
          .default_value("")
          .show_in(argparse::ShowIn::HELP_ONLY);
  
@@ -57,14 +58,20 @@ index 6e115fc1..186d5484 100644
 +        .default_value("100.0")
 +        .show_in(argparse::ShowIn::HELP_ONLY);
 +
++    pack_grp.add_argument(args.pack_die_fill_weight, "--pack_die_fill_weight")
++        .help("With --pack_die_budget: cost of putting an atom in the emptier half of a 2-die cluster while the"
++              " other half is fuller, so halves fill one at a time (0 = off).")
++        .default_value("0.0")
++        .show_in(argparse::ShowIn::HELP_ONLY);
++
      pack_grp.add_argument<bool, ParseOnOff>(args.use_attraction_groups, "--use_attraction_groups")
          .help("Whether attraction groups are used to make it easier to pack primitives in the same floorplan region together.")
          .default_value("on")
 diff --git a/vpr/src/base/read_options.h b/vpr/src/base/read_options.h
-index c7904d00..4d001ff3 100644
+index c7904d00..e6115f29 100644
 --- a/vpr/src/base/read_options.h
 +++ b/vpr/src/base/read_options.h
-@@ -112,6 +112,12 @@ struct t_options {
+@@ -112,6 +112,13 @@ struct t_options {
      argparse::ArgValue<std::vector<std::string>> pack_high_fanout_threshold;
      argparse::ArgValue<int> pack_verbosity;
      argparse::ArgValue<std::string> pack_criticality_file;
@@ -74,14 +81,15 @@ index c7904d00..4d001ff3 100644
 +    argparse::ArgValue<float> pack_die_hop_delay;
 +    argparse::ArgValue<float> pack_die_soft_weight;
 +    argparse::ArgValue<float> pack_die_hard_weight;
++    argparse::ArgValue<float> pack_die_fill_weight;
      argparse::ArgValue<bool> use_attraction_groups;
      argparse::ArgValue<int> pack_num_moves;
      argparse::ArgValue<std::string> pack_move_type;
 diff --git a/vpr/src/base/vpr_types.h b/vpr/src/base/vpr_types.h
-index 7f13b025..e7870987 100644
+index 7f13b025..7141357e 100644
 --- a/vpr/src/base/vpr_types.h
 +++ b/vpr/src/base/vpr_types.h
-@@ -876,6 +876,12 @@ struct t_packer_opts {
+@@ -876,6 +876,13 @@ struct t_packer_opts {
      int pack_num_moves;
      std::string pack_move_type;
      bool load_flat_placement;
@@ -90,12 +98,13 @@ index 7f13b025..e7870987 100644
 +    float pack_die_hop_delay = 0.57e-9; ///<Delay of a typical routed connection (OPIN to IPIN), to scale the crossing into packer units [s]
 +    float pack_die_budget_margin = 1.0; ///<A connection may cross dies only if its slack share >= margin * crossing delay
 +    float pack_die_soft_weight = 1.0;  ///<Cost per die crossing, times criticality
++    float pack_die_fill_weight = 0.0; ///<Cost of starting the emptier half of a 2-die cluster while the other is fuller
 +    float pack_die_hard_weight = 100.0; ///<Cost per die crossing the budget does not allow
      std::string pack_criticality_file; ///<If not empty, write each connection's setup criticality from the packer's timing analysis here
  };
  
 diff --git a/vpr/src/pack/cluster_placement.cpp b/vpr/src/pack/cluster_placement.cpp
-index 917545cd..013571ec 100644
+index 917545cd..3f17fac2 100644
 --- a/vpr/src/pack/cluster_placement.cpp
 +++ b/vpr/src/pack/cluster_placement.cpp
 @@ -18,6 +18,7 @@
@@ -106,24 +115,40 @@ index 917545cd..013571ec 100644
  #include "hash.h"
  #include "physical_types.h"
  #include "vpr_types.h"
-@@ -253,6 +254,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
+@@ -162,6 +163,7 @@ t_intra_cluster_placement_stats* alloc_and_load_cluster_placement_stats(t_logica
+     set_mode_cluster_placement_stats(cluster_placement_stats,
+                                      cluster_type->pb_graph_head,
+                                      cluster_mode);
++    die_budget_cluster_new(cluster_placement_stats);
+     return cluster_placement_stats;
+ }
+ 
+@@ -253,6 +255,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
                                                molecule,
                                                it->second->pb_graph_node,
                                                primitives_list);
-+                    if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(molecule, primitives_list);
++                    if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(cluster_placement_stats, molecule, primitives_list);
  
                      // if the cost is lower than the best, or is equal to the best but this
                      // primitive is more available in the cluster mark it as the best primitive
-@@ -284,6 +286,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
+@@ -284,6 +287,7 @@ bool get_next_primitive_list(t_intra_cluster_placement_stats* cluster_placement_
                                    molecule,
                                    best->second->pb_graph_node,
                                    primitives_list);
-+        if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(molecule, primitives_list);
++        if (cost < HUGE_POSITIVE_FLOAT) cost += die_budget_penalty(cluster_placement_stats, molecule, primitives_list);
          VTR_ASSERT(cost == lowest_cost);
  
          /* take out best node and put it in flight */
+@@ -390,6 +394,7 @@ void commit_primitive(t_intra_cluster_placement_stats* cluster_placement_stats,
+     cur = cluster_placement_stats->get_pb_graph_node_placement_primitive(primitive);
+     VTR_ASSERT(cur->valid == true);
+ 
++    die_budget_commit(cluster_placement_stats, primitive);
+     cur->valid = false;
+     incr_cost = -0.01; /* cost of using a node drops as its neighbours are used, this drop should be small compared to scarcity values */
+ 
 diff --git a/vpr/src/pack/cluster_util.cpp b/vpr/src/pack/cluster_util.cpp
-index eaf61e60..4cfedec4 100644
+index eaf61e60..aaafca4e 100644
 --- a/vpr/src/pack/cluster_util.cpp
 +++ b/vpr/src/pack/cluster_util.cpp
 @@ -1,4 +1,5 @@
@@ -132,7 +157,7 @@ index eaf61e60..4cfedec4 100644
  #include <algorithm>
  #include <unordered_set>
  
-@@ -125,6 +126,8 @@ void calc_init_packing_timing(const t_packer_opts& packer_opts,
+@@ -125,19 +126,21 @@ void calc_init_packing_timing(const t_packer_opts& packer_opts,
          }
      }
  
@@ -141,17 +166,34 @@ index eaf61e60..4cfedec4 100644
      if (!packer_opts.pack_criticality_file.empty()) {
          // One line per atom connection: driver block, sink block, setup criticality of the sink pin.
          // Read only by a post-pack pass outside VPR; nothing here changes packing.
+         FILE* fp = vtr::fopen(packer_opts.pack_criticality_file.c_str(), "w");
+-        fprintf(fp, "#driver_block\tsink_block\tcriticality\n");
++        fprintf(fp, "#driver_block\tsink_block\tcriticality\tbudget_tight(-1=budget off)\n");
+         for (AtomNetId net : atom_ctx.nlist.nets()) {
+             AtomPinId driver = atom_ctx.nlist.net_driver(net);
+             if (!driver) continue;
+             AtomBlockId src = atom_ctx.nlist.pin_block(driver);
+             for (AtomPinId sink : atom_ctx.nlist.net_sinks(net)) {
+-                fprintf(fp, "%s\t%s\t%.6g\n", atom_ctx.nlist.block_name(src).c_str(),
++                fprintf(fp, "%s\t%s\t%.6g\t%d\n", atom_ctx.nlist.block_name(src).c_str(),
+                         atom_ctx.nlist.block_name(atom_ctx.nlist.pin_block(sink)).c_str(),
+-                        timing_info->setup_pin_criticality(sink));
++                        timing_info->setup_pin_criticality(sink), die_budget_tight(sink));
+             }
+         }
+         vtr::fclose(fp);
 diff --git a/vpr/src/pack/die_budget.cpp b/vpr/src/pack/die_budget.cpp
 new file mode 100644
-index 00000000..21aa246a
+index 00000000..6e7d2ac0
 --- /dev/null
 +++ b/vpr/src/pack/die_budget.cpp
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,295 @@
 +#include "die_budget.h"
 +
 +#include <algorithm>
 +#include <cstdlib>
 +#include <string>
++#include <array>
 +#include <deque>
 +#include <limits>
 +#include <unordered_map>
@@ -163,6 +205,7 @@ index 00000000..21aa246a
 +#include "cluster_placement.h"
 +#include "timing_info.h"
 +#include "vtr_log.h"
++#include "vpr_utils.h"
 +
 +namespace {
 +
@@ -173,11 +216,14 @@ index 00000000..21aa246a
 +    float xing_model = 137e-12; // the crossing in the packer's own delay units (see die_budget_init)
 +    float soft_weight = 1.0;   // per crossing, times criticality
 +    float hard_weight = 100.0; // per crossing the budget does not allow
++    float fill_weight = 0.0;   // per choice of the emptier half while the other half is fuller (fill halves one at a time)
 +    size_t max_fanout = 64;    // skip larger nets (resets, enables): they are not timing paths
 +    vtr::vector<AtomPinId, float> crit;   // sink pin -> setup criticality
 +    vtr::vector<AtomPinId, char> tight;   // sink pin -> 1 if its budget does not allow a crossing
 +    std::unordered_map<const t_pb_type*, bool> multi_die; // root pb_type -> spans >1 layer
-+    long long n_calls = 0, n_penalised = 0;
++    long long n_calls = 0, n_penalised = 0, n_refused = 0;
++    bool strict = false;
++    std::unordered_map<const void*, std::array<int, 2>> used; // cluster -> primitives used per die
 +};
 +
 +DieBudget g_db;
@@ -203,6 +249,12 @@ index 00000000..21aa246a
 +    return pb_graph_node_layer_offset(*node);
 +}
 +
++const t_pb* root_pb(AtomBlockId blk) {
++    const t_pb* pb = g_vpr_ctx.atom().lookup.atom_pb(blk);
++    while (pb && pb->parent_pb) pb = pb->parent_pb;
++    return pb;
++}
++
 +bool is_comb(const AtomNetlist& nl, AtomBlockId blk) {
 +    return nl.block_type(blk) == AtomBlockType::BLOCK && nl.block_clock_pins(blk).empty();
 +}
@@ -215,6 +267,11 @@ index 00000000..21aa246a
 +
 +bool die_budget_enabled() { return g_db.on; }
 +
++int die_budget_tight(AtomPinId sink) {
++    if (!g_db.on || size_t(sink) >= g_db.tight.size()) return -1;
++    return g_db.tight[sink];
++}
++
 +void die_budget_init(const t_packer_opts& opts, const SetupTimingInfo& timing_info, const Prepacker& prepacker) {
 +    g_db = DieBudget();
 +    g_db.on = opts.pack_die_budget;
@@ -223,6 +280,9 @@ index 00000000..21aa246a
 +    g_db.margin = opts.pack_die_budget_margin;
 +    g_db.soft_weight = opts.pack_die_soft_weight;
 +    g_db.hard_weight = opts.pack_die_hard_weight;
++    g_db.fill_weight = opts.pack_die_fill_weight;
++    g_db.strict = opts.pack_die_hard_weight < 0;   // negative hard weight = strict (refuse)
++    if (g_db.strict) g_db.hard_weight = 100.0;
 +    // The packer's timing model charges every routed connection the same inter-cluster delay (about
 +    // 1.9 ns here), while a real routed hop costs pack_die_hop_delay (~0.57 ns on the VM). Slack is in
 +    // the packer's units, so the crossing is scaled the same way before it is compared with a share.
@@ -316,14 +376,26 @@ index 00000000..21aa246a
 +                q(0.01), q(0.10), q(0.25), q(0.50), q(0.75), q(0.90));
 +    }
 +    VTR_LOG("Die budget: worst packer slack %.3f ns (pre-pack estimate)\n", worst * 1e9);
++    VTR_LOG("Die budget: fill weight %g\n", g_db.fill_weight);
 +    VTR_LOG("Die budget: on, crossing %g ps (%g ps in packer units: hop %g ps vs model %g ps), margin %g, soft %g, hard %g: %lld of %lld connections may not cross dies\n",
 +            g_db.xing * 1e12, g_db.xing_model * 1e12, opts.pack_die_hop_delay * 1e12, opts.inter_cluster_net_delay * 1e12, g_db.margin, g_db.soft_weight, g_db.hard_weight, n_tight, n_conn);
 +}
 +
-+float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list) {
++void die_budget_cluster_new(const void* cluster) {
++    if (g_db.on) g_db.used[cluster] = {0, 0};
++}
++
++void die_budget_commit(const void* cluster, const t_pb_graph_node* primitive) {
++    if (!g_db.on || !spans_dies(primitive)) return;
++    int die = pb_graph_node_layer_offset(*primitive);
++    if (die == 0 || die == 1) g_db.used[cluster][die]++;
++}
++
++float die_budget_penalty(const void* cluster, const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list) {
 +    if (!g_db.on) return 0.f;
 +    const AtomNetlist& nl = g_vpr_ctx.atom().nlist;
 +    float cost = 0.f;
++    int n_forbidden = 0;
 +    int size = get_array_size_of_molecule(molecule);
 +    g_db.n_calls++;
 +    for (int i = 0; i < size; i++) {
@@ -331,11 +403,18 @@ index 00000000..21aa246a
 +        const t_pb_graph_node* prim = primitives_list[i];
 +        if (!blk || !prim || !spans_dies(prim)) continue;
 +        int die = pb_graph_node_layer_offset(*prim);
++        if (g_db.fill_weight > 0.f && (die == 0 || die == 1)) {
++            // Fill one half (die) at a time: the first atoms pick a die by their neighbours, the rest of
++            // that group follows into the same half, and only then does the other half start.
++            auto it = g_db.used.find(cluster);
++            if (it != g_db.used.end() && it->second[die] < it->second[1 - die]) cost += g_db.fill_weight;
++        }
 +        auto charge = [&](AtomBlockId other, AtomPinId sink) {
 +            if (other == blk) return;
 +            int od = atom_die(other);
 +            if (od < 0 || od == die) return;
 +            cost += g_db.soft_weight * g_db.crit[sink] + (g_db.tight[sink] ? g_db.hard_weight : 0.f);
++            if (g_db.tight[sink]) n_forbidden++;
 +        };
 +        for (AtomPinId p : nl.block_input_pins(blk)) {   // drivers of this atom
 +            AtomNetId n = nl.pin_net(p);
@@ -349,6 +428,14 @@ index 00000000..21aa246a
 +        }
 +    }
 +    if (cost > 0.f) g_db.n_penalised++;
++    if (g_db.strict && n_forbidden > 0) {
++        // Strict budget: refuse a primitive that breaks a budget-tight connection, unless the cluster is still
++        // empty (its seed always packs). The packer then tries other molecules for this cluster, and the
++        // refused one joins a later cluster where its die has room.
++        auto it = g_db.used.find(cluster);
++        bool empty = it == g_db.used.end() || (it->second[0] == 0 && it->second[1] == 0);
++        if (!empty) { g_db.n_refused++; return HUGE_POSITIVE_FLOAT; }
++    }
 +    static const char* dbg = getenv("DIEB_DEBUG");
 +    if (dbg && size > 0 && molecule->atom_block_ids[molecule->root]) {
 +        const std::string& nm = nl.block_name(molecule->atom_block_ids[molecule->root]);
@@ -361,7 +448,7 @@ index 00000000..21aa246a
 +
 +void die_budget_report() {
 +    const AtomNetlist& nl = g_vpr_ctx.atom().nlist;
-+    long long both = 0, cross = 0, cross_tight = 0, tight = 0;
++    long long both = 0, cross = 0, cross_tight = 0, tight = 0, tight_same = 0, tight_other = 0;
 +    double crit_sum_cross = 0;
 +    bool have = !g_db.tight.empty();
 +    for (AtomNetId net : nl.nets()) {
@@ -375,6 +462,10 @@ index 00000000..21aa246a
 +            bool t = have && g_db.tight[s];
 +            tight += t;
 +            if (sd != dd) {
++                if (t) {
++                    bool same = root_pb(nl.pin_block(nl.net_driver(net))) == root_pb(nl.pin_block(s));
++                    (same ? tight_same : tight_other)++;
++                }
 +                cross++;
 +                cross_tight += t;
 +                if (have) crit_sum_cross += g_db.crit[s];
@@ -388,15 +479,16 @@ index 00000000..21aa246a
 +        VTR_LOG("; %lld of %lld budget-tight connections cross; mean criticality of crossing connections %.3f",
 +                cross_tight, tight, cross ? crit_sum_cross / cross : 0.0);
 +    VTR_LOG("\n");
++    if (have) VTR_LOG("Die crossings: budget-tight crossings inside one cluster %lld, between clusters %lld\n", tight_same, tight_other);
 +    if (g_db.on)
-+        VTR_LOG("Die budget: %lld of %lld primitive choices carried a die penalty\n", g_db.n_penalised, g_db.n_calls);
++        VTR_LOG("Die budget: %lld of %lld primitive choices carried a die penalty, %lld refused (strict)\n", g_db.n_penalised, g_db.n_calls, g_db.n_refused);
 +}
 diff --git a/vpr/src/pack/die_budget.h b/vpr/src/pack/die_budget.h
 new file mode 100644
-index 00000000..4665a0c3
+index 00000000..64c7cc94
 --- /dev/null
 +++ b/vpr/src/pack/die_budget.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,50 @@
 +#ifndef DIE_BUDGET_H
 +#define DIE_BUDGET_H
 +/**
@@ -430,11 +522,18 @@ index 00000000..4665a0c3
 +class Prepacker;
 +void die_budget_init(const t_packer_opts& packer_opts, const SetupTimingInfo& timing_info, const Prepacker& prepacker);
 +
++/// 1 if this sink pin's budget does not allow a die crossing, 0 if it does, -1 if the budget is off.
++int die_budget_tight(AtomPinId sink);
++
 +/// True when the budget is on.
 +bool die_budget_enabled();
 +
 +/// Extra cost of placing the molecule's atoms at these primitives (0 when off).
-+float die_budget_penalty(const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list);
++float die_budget_penalty(const void* cluster, const t_pack_molecule* molecule, t_pb_graph_node* const* primitives_list);
++
++/// A new cluster's placement stats were allocated / a primitive was committed in it (for --pack_die_fill_weight).
++void die_budget_cluster_new(const void* cluster);
++void die_budget_commit(const void* cluster, const t_pb_graph_node* primitive);
 +
 +/// After packing: log how many connections cross dies, split by whether the budget allowed it.
 +void die_budget_report();
