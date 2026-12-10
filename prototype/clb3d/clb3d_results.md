@@ -614,3 +614,15 @@ first, so an older die_budget.patch is replaced), then h3d k16r with `DIEB=on LP
 x 3 seeds each (~154 runs, about a day). Baselines are the h3d_ak16r / stage1_ak16r / stage1 / sb66 runs already on
 the VM. `step1_vm.sh LP=1` = pack run `<name>_lpk` writing ~/clb3d/lp/<name>/crit.tsv, layer pass, then the seeds
 place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste from here)/,$p' ~/clb3d/queue_all.log`.
+
+### VM result, first paste (2026-12-10, queue_all.sh)
+- Input-pin crossing switch check and hop dumps were cut off in the paste.
+- **Die budget alone (h3d_ak16r_db, 42 runs): no effect on the VM.** vs h3d_ak16r CP +0.0% (+-1.4), WL +0.8%;
+  vs stage1_ak16r -4.6% (+-2.9) (h3d_ak16r was -4.6% too); vs stage1 -3.3%; vs sb66 -4.8% / WL -9.7%.
+  Locally the budget gave -2.5% on 3 designs; on the VM softmax even gets +4.6%.
+- **Layer pass: only 4 of 14 designs finished** (12 runs each for _lp and _db_lp: bgm, reduction_layer, softmax,
+  stereovision2). The layer pass itself ran on all 14 designs (pass logs show cut cost down 10-50%), so the
+  place+route runs on the rewritten netlist failed for the other 10. Cause not known yet (asked S for the logs).
+- On those 4 designs: _lp vs h3d_ak16r -0.2% (+-2.9) (softmax +3.5, reduction -6.9); _db_lp vs h3d_ak16r +0.2% (+-4.0)
+  (softmax -1.9). Too few designs to judge.
+- _dbs n=0 is expected: queue_all dropped the soft-only runs.
