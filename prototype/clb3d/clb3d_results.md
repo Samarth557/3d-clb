@@ -565,3 +565,50 @@ Local flow: prototype/clb3d/local/ (README there).
   logic away from it. The way to get both: keep h3d's 20-LUT clusters and only re-decide which half (die) each LUT
   takes, cluster by cluster, counting crossings both inside and between clusters (a layer pass for h3d, like the one
   on the split-3d-clb layer-pass branch, `prototype/lazagna/layer_pass.py`).
+
+## Layer pass for h3d (2026-12-10)
+
+### What it does (`pair/h3d_layer_pass.py`)
+The pairing result said: keep h3d's own 20-LUT clusters (that is where the locality is) and only re-decide which
+half, and so which die, each LUT sits in. The layer pass does exactly that, after packing and before placement:
+1. VPR packs h3d as usual and writes every connection's criticality plus the budget flag
+   (`--pack_criticality_file`, with `--pack_die_budget on --pack_die_soft_weight 0 --pack_die_hard_weight 0`, which
+   only computes the flags and leaves the packing unchanged).
+2. Weight of a connection = crit^8 + 1 if its slack budget does not cover a crossing. A connection costs its weight
+   when its two ends sit on different dies, inside a cluster or between clusters. LUTs that feed DSP/memory/IO
+   inputs are pulled towards die 0, LUTs fed by DSP/memory outputs towards die 1 (the hard-block pins are there).
+3. Greedy, cluster by cluster, up to 10 sweeps: move a LUT (FLE) to the other half, or swap two, whenever that
+   lowers the total cost. Every move is checked: at most 10 FLEs and 40 input nets per half, at most 4 FLEs feeding
+   the other half (the 4-wire bundle), and a half that had logic is never emptied. FLEs in arithmetic mode (carry
+   chain), FFs reached through a LUT in wire mode, and clusters that use the bundle to pass a half input stay as they are.
+4. The cluster is rewritten as an h3d .net (new half inputs, bundle wires, FLE pin references) and VPR places and
+   routes it (`--net_file lp.net --place --route --verify_file_digests off`). Placement and routing are stock.
+Bug on the way: a half that was empty before the pass and got LUTs kept the name "open", so VPR treated it as unused
+and stopped with an assertion when it wrote the routed netlist. Fixed.
+
+Cut cost (weighted crossing cost) before -> after: softmax 1011 -> 624, conv_layer_hls 2726 -> 1751, spmv 164 -> 157.
+About 60-80% of clusters change.
+
+### Local screen (priced input crossings, k16r, CW300, 3 seeds; conv_layer_hls at 60x60)
+| Geomean CP ns (WL) | h3d | h3d + budget | **layer pass** | **budget + layer pass** | stage1 |
+| --- | --- | --- | --- | --- | --- |
+| softmax | 7.81 (141k) | 7.79 (143k) | 7.77 (140k) | **7.47** (140k) | 7.64 (164k) |
+| spmv | 6.29 (121k) | 6.06 (120k) | **5.87** (119k) | **5.87** (123k) | 5.93 (107k) |
+| conv_layer_hls | 15.85 (115k) | 15.28 (113k) | **15.09** (115k) | 15.35 (114k) | 18.21 (127k) |
+| die changes on the CP | 5 / 3.3 / 11.3 | 4 / 3.7 / 7.3 | 4 / 2 / 5 | 4.3 / 1.7 / 6 | 1 / 0.7 / 0.3 |
+| geomean vs h3d | 0 | -2.5% | **-4.0%** | **-4.7%** | +1.9% |
+| geomean vs stage1 | -1.9% | -4.4% | -5.8% | -6.5% | 0 |
+
+- The layer pass is the best single fix so far: -4.0% CP vs h3d with no extra wirelength (WL -0.5..-1.7%), unlike
+  pairing (+13-67% WL) or strict budget (+16% CLBs). Critical-path die changes roughly halve on spmv and conv_layer_hls.
+- On top of the budget packing it does a bit better again (-4.7%), and that is the first h3d version ahead of stage1
+  on all three designs, softmax included (7.47 vs 7.64).
+- Seeds still vary by about +-3%, so the two versions are not separable on 3 designs. Both go to the VM.
+- No VPR change is needed for the pass itself beyond the criticality file (already in the VM build) and the budget
+  column (current die_budget.patch).
+
+### VM run (queue_lp.sh, commit 8df286d9, pins c763e821)
+Rebuilds VPR with the current die_budget.patch (`step1_vm.sh dieb` now resets to clean 5abd3acaa + vtr-split.patch
+first, so an older die_budget.patch is replaced), then h3d k16r with `LP=1` and with `DIEB=on LP=1`, 14 designs x 3
+seeds (~112 runs, ~16 h). `step1_vm.sh LP=1` = pack run `<name>_lpk` writing ~/clb3d/lp/<name>/crit.tsv, layer pass,
+then the seeds place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste from here)/,$p' ~/clb3d/queue_lp.log`.
