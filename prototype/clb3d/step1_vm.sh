@@ -32,7 +32,7 @@
 #                      (margin 0); DIEB=<M>: budget margin M. Runs get _db / _dbs / _db<M>.
 #         LP=1         layer pass (needs the dieb build): pack once with the criticality file, re-assign
 #                      LUTs between the two dies of each h3d cluster (pair/h3d_layer_pass.py), then
-#                      place+route that netlist. Runs get _lp; the pack run is <name>_lpk, files in ~/clb3d/lp/.
+#                      place+route that netlist. Runs get _lp; the pack run is <name>_lpk, files in ~/clb3d/lp2/.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
@@ -141,6 +141,14 @@ j = s.index("\n", i)
 s = s[:j + 1] + f"read_verilog -lib {w}/adder_bb.v\n" + s[j + 1:]
 open(dst, "w").write(s)
 EOF
+  # LP=1: pack and route are two LaZagna runs, each in its own /tmp copy of task/. Yosys puts the map file's path
+  # into some net names (bram_map.v), so the names differ between the runs and VPR refuses the .net. Use the fixed
+  # paths of the same files instead.
+  if [ "$LP" = 1 ]; then
+    D=$S/task/designs
+    sed -i "s#\${YOSYS_BRAM_MAP}#$D/bram_map.v#g; s#\${YOSYS_DSP_MAP}#$D/dsp_map.v#g; s#\${YOSYS_BRAM_TXT}#$D/bram.txt#g; s#\${YOSYS_BRAM_CELL_SIM}#$D/bram_cell_sim.v#g" $Y
+    grep -q 'YOSYS_BRAM_MAP\|YOSYS_DSP_MAP' $Y && { echo "STOP: LP path edit failed in $Y"; exit 1; }
+  fi
 }
 
 run() {  # name arch_file seed [extra VPR options]
@@ -236,7 +244,7 @@ check() {
         # halves (= dies) of each 2-die cluster with h3d_layer_pass.py, then place+route that netlist.
         lp=""
         if [ "$LP" = 1 ]; then
-          lp="_lp"; pk=${a}_${DESIGN}_cw$CW$sfx${db}_lpk$g; L=$W/lp/$pk; mkdir -p $L
+          lp="_lp"; pk=${a}_${DESIGN}_cw$CW$sfx${db}_lpk$g; L=$W/lp2/$pk; mkdir -p $L
           if [ ! -s $L/lp.net ]; then
             arith_yosys $a
             pv="$vo"; [ -z "$DIEB" ] && pv="$vo --pack_die_budget on --pack_die_soft_weight 0 --pack_die_hard_weight 0"  # same packing, budget flags only
