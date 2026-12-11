@@ -455,8 +455,9 @@ otherwise I proposed and S agreed, or I went ahead under S's standing instructio
 | 10 | 12-10 | First queue_all result | | Budget alone: 0.0% (+-1.4) on the VM, so the local -2.5% did not carry over. Layer pass: only 4/14 designs finished | |
 | 11 | 12-10 | Fix the 10 failed layer-pass designs | VPR said `.blif and .net do not match`: LaZagna's per-run /tmp path ends up in block-RAM net names | With LP=1, yosys uses the fixed map-file paths. Rerun only the missing runs (queue_all.sh e3c392ec) | Renaming nets in the .net after the fact: fragile. Removing names from yosys for all runs: would change the baseline flow |
 | 12 | 12-11 | Rerun exited at once | My path check returned "false" as the last command of a shell function, and `set -e` stopped the queue silently | Check rewritten as `if ...; then STOP; fi`; reproduced the exit locally and checked the fix. queue_all.sh re-pinned | |
+| 13 | 12-11 | Full VM result (all 14 designs, 3 seeds) | | Layer pass: -2.0% (+-1.6) vs h3d_ak16r, the first crossing fix that holds on the VM. -6.5% vs stage1_ak16r, -5.2% vs stage1, -6.7% / WL -10% vs sb66. Budget + layer pass = layer pass (-0.2% +-1.9). Proposed: the layer pass alone becomes the h3d flow, and the budget is dropped as a packing rule | Budget as a packing rule: 0.0% alone and adds nothing on top of the pass on the VM |
 
-Open question that the rerun answers: does the layer pass (alone or with the budget) cut CP across all 14 designs on
+Answered 2026-12-11 (row 13): yes for the layer pass (-2.0%, significant), no for the budget. Original open question: does the layer pass (alone or with the budget) cut CP across all 14 designs on
 the VM, as it does locally? The softmax hop dump already shows the mechanism working: die changes go 5 -> 1.
 If it holds, next: decide which version becomes the h3d flow, then write the final report. If it doesn't, next: find
 out why the VM and local disagree, as was done for the free input crossing.
@@ -660,3 +661,27 @@ place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste fro
   the missing runs.
 - Softmax hop dump (seed 1): critical-path paid die changes h3d 5, budget 4, layer pass 1, budget + layer pass 2;
   arrival 7.92 (budget) / 7.77 (lp) / 7.41 ns (db_lp). VM template confirmed: input_inter_die_switch_name="ipin_inter_layer_cblock".
+
+### VM result, complete (2026-12-11, queue_all.sh rerun; 14 designs x 3 seeds, paired n=42)
+| Comparison | CP | WL |
+| --- | --- | --- |
+| budget vs h3d_ak16r | +0.0% (+-1.4) | +0.8% |
+| **layer pass vs h3d_ak16r** | **-2.0% (+-1.6)** | +0.4% |
+| budget + layer pass vs h3d_ak16r | -2.2% (+-1.7) | +0.0% |
+| budget + layer pass vs layer pass | -0.2% (+-1.9) | -0.4% |
+| layer pass vs stage1_ak16r (3D vs 2D, same adder flow) | **-6.5% (+-2.6)** (h3d_ak16r: -4.6%) | -2.6% |
+| layer pass vs stage1 (no adders) | -5.2% (+-3.5) (h3d_ak16r: -3.4%) | -4.9% |
+| layer pass vs sb66 | -6.7% (+-3.5) | -10.0% |
+| budget + layer pass vs stage1_ak16r | -6.7% (+-3.0) | -3.0% |
+
+- The layer pass is the first die-crossing fix that holds on the VM: -2.0% vs h3d, with the error bar clear of zero.
+  The local screen said -4.0% on 3 designs; the VM average is smaller, but it is spread over 10 of 14 designs (spmv -6.9,
+  eltwise -8.3, reduction -6.9, mkDelayWorker -4.6, conv_layer_hls -3.2, bwave -3.3). The losers are softmax +3.5,
+  stereovision2 +3.8, robot_rl +0.8 and attention +0.4, all inside seed noise.
+- The die budget gives nothing on the VM, alone or on top of the pass. The local -2.5% came from 3 designs and did not carry over.
+- `_dbs n=0` is expected: queue_all left out the soft-only budget runs on purpose (decision log row 9).
+- Still behind stage1 without adders: attention +7.5, softmax +7.7, eltwise +6.4, conv_layer_hls +6.2. Seed-1 hop dumps:
+  softmax die changes 5 -> 1 with the pass, conv_layer_hls 10 -> 6. conv_layer_hls is the clearest case where crossings remain.
+- One dependency remains: the pass reads the budget's "tight" flag (the 4th column of the criticality file), which
+  needs die_budget.patch. The pass without it (`--tight 0`, only the criticality file, which is in vtr-split.patch)
+  has not been tested yet.
