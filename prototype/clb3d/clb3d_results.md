@@ -454,6 +454,7 @@ otherwise I proposed and S agreed, or I went ahead under S's standing instructio
 | 9 | 12-10 | One VM run for everything (S hadn't run queue_dieb yet; S asked for a single command) | Fewer runs to manage on the VM | queue_all.sh: budget + layer pass, layer pass, budget alone; 14 designs x 3 seeds. Baselines reused from earlier VM runs | Soft-only budget: it matched the budget locally, so not worth ~42 runs |
 | 10 | 12-10 | First queue_all result | | Budget alone: 0.0% (+-1.4) on the VM, so the local -2.5% did not carry over. Layer pass: only 4/14 designs finished | |
 | 11 | 12-10 | Fix the 10 failed layer-pass designs | VPR said `.blif and .net do not match`: LaZagna's per-run /tmp path ends up in block-RAM net names | With LP=1, yosys uses the fixed map-file paths. Rerun only the missing runs (queue_all.sh e3c392ec) | Renaming nets in the .net after the fact: fragile. Removing names from yosys for all runs: would change the baseline flow |
+| 12 | 12-11 | Rerun exited at once | My path check returned "false" as the last command of a shell function, and `set -e` stopped the queue silently | Check rewritten as `if ...; then STOP; fi`; reproduced the exit locally and checked the fix. queue_all.sh re-pinned | |
 
 Open question that the rerun answers: does the layer pass (alone or with the budget) cut CP across all 14 designs on
 the VM, as it does locally? The softmax hop dump already shows the mechanism working: die changes go 5 -> 1.

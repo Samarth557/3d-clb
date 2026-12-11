@@ -14,7 +14,7 @@
 # Restartable (finished runs and finished layer passes are skipped). Rerun 2026-12-10: LP pack/route net-name fix.
 set -u
 cd ~
-REVX=d7b595d03e3d2201c14b44c1269a4f6e05c4ecb0
+REVX=b8708d51f3e86c64c5e915c814f2da1b21c3546b
 for f in step1_vm.sh vm_arith.py vm_xdie.py; do
   curl -fsSL https://raw.githubusercontent.com/Samarth557/3d-clb/$REVX/prototype/clb3d/$f -o ~/$f || { echo "STOP: download $f"; exit 1; }
 done
