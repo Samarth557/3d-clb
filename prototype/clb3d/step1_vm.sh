@@ -147,7 +147,7 @@ EOF
   if [ "$LP" = 1 ]; then
     D=$S/task/designs
     sed -i "s#\${YOSYS_BRAM_MAP}#$D/bram_map.v#g; s#\${YOSYS_DSP_MAP}#$D/dsp_map.v#g; s#\${YOSYS_BRAM_TXT}#$D/bram.txt#g; s#\${YOSYS_BRAM_CELL_SIM}#$D/bram_cell_sim.v#g" $Y
-    grep -q 'YOSYS_BRAM_MAP\|YOSYS_DSP_MAP' $Y && { echo "STOP: LP path edit failed in $Y"; exit 1; }
+    if grep -q 'YOSYS_BRAM_MAP\|YOSYS_DSP_MAP' $Y; then echo "STOP: LP path edit failed in $Y"; exit 1; fi
   fi
 }
 
