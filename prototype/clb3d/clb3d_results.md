@@ -435,6 +435,31 @@ Fixes for VM yosys 0.45: primitive renamed clb3d_adder, no internal $pos. 100x10
   on softmax/attention and 10 times on conv_layer_hls, with and without adders. Each change costs about 0.137 ns, either on
   the wire (L4 inter-layer driver 0.323 vs 0.186 ns) or at the input pin (0.243 vs 0.106 ns).
 
+## Decision log: the die-crossing work (2026-12-09 to 2026-12-11)
+
+S asked (2026-12-11) that every decision and the reasoning behind it be written down. This log covers each step of the
+work on h3d's critical paths changing die. The detailed numbers are in the sections after it. "S" means S decided;
+otherwise I proposed and S agreed, or I went ahead under S's standing instructions.
+
+| # | Date | Step | Why | Decision / outcome | Options rejected, and why |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 12-09 | Read the VM k16r hop dumps | h3d + k16r still lost softmax, attention, conv_layer_hls, eltwise to stage1 | The losses are 4-10 paid die changes per critical path (~0.137 ns each); stage1 has 0. Target = crossings, not adders | More adder-rule tuning: the adder rule already gave its gain (k16r), and the gap is on the wires |
+| 2 | 12-09 | Find why local never showed it | Local h3d beat stage1 on softmax, the VM didn't | LaZagna's GitHub template makes the input-pin crossing free (`ipin_cblock`); the VM's prices it (confirmed 12-10: `ipin_inter_layer_cblock`). All local screens since then use priced `*ci` archs | Trusting old local numbers: they hid every mismatch behind free input crossings |
+| 3 | 12-09 | Find the root cause | Need to know where the die of a LUT is decided | The packer picks the half (= die) of every LUT, effectively at random. Placement can't change it | Fixing it in placement or routing: they can't move a LUT between dies |
+| 4 | 12-09 | Die budget in the VPR packer (S asked "is it possible to do some budgeting on that?") | The arch XML can't steer that choice; only the packer can. So a packer patch, explained and kept switchable (off = stock VPR) | Built `--pack_die_budget` (slack shared over the path, crossing allowed only if the budget covers 137 ps). Local -2.5%, crossings down by a sixth, but CP still 4-7 die changes | A pure XML fix (impossible, see left). Scaling the crossing delay without the 1.9/0.57 unit fix: it marked 98% of connections "tight" |
+| 5 | 12-09 | S asked about custom direct connections | S's question | Measured: every crossing is at a CLB output/input pin, none in the 3D SB. Answer: `<direct>` doesn't fit (fixed pin-to-pin offsets, outside the golden rule, still pays 137 ps) | Directlist: see left |
+| 6 | 12-09 | More packer rules: fill one half first, strict budget | The budget was limited because the right die's half is often full | Fill: no effect, dropped. Strict: softmax level with stage1, but conv_layer_hls +5% and +16% CLBs. Conclusion: greedy packing trades crossings for cluster fill | Slot reservation: the same trade-off as strict, so not built |
+| 7 | 12-09 | Half-cluster pairing (S chose it on a card) | Decide every die explicitly: pack 10-LUT halves, timing-driven die split, pair halves into tiles | CP die changes 0.7-2 (was 3-11), but WL +13-67% and CP worse. Lesson: a tile's two halves must stay related | Kept only as evidence. Its lesson led to step 8 |
+| 8 | 12-10 | Layer pass for h3d (S: "if it doesn't depend on the VM numbers, go ahead") | Keep h3d's own 20-LUT clusters, only re-decide each LUT's half after packing | Local: -4.0% vs h3d; budget + layer pass -4.7%, ahead of stage1 on all 3 designs, WL flat. Bug fixed on the way (a refilled half kept the name "open") | Changing VPR's placer to swap LUTs across dies: much larger patch. A post-pack pass needs none |
+| 9 | 12-10 | One VM run for everything (S hadn't run queue_dieb yet; S asked for a single command) | Fewer runs to manage on the VM | queue_all.sh: budget + layer pass, layer pass, budget alone; 14 designs x 3 seeds. Baselines reused from earlier VM runs | Soft-only budget: it matched the budget locally, so not worth ~42 runs |
+| 10 | 12-10 | First queue_all result | | Budget alone: 0.0% (+-1.4) on the VM, so the local -2.5% did not carry over. Layer pass: only 4/14 designs finished | |
+| 11 | 12-10 | Fix the 10 failed layer-pass designs | VPR said `.blif and .net do not match`: LaZagna's per-run /tmp path ends up in block-RAM net names | With LP=1, yosys uses the fixed map-file paths. Rerun only the missing runs (queue_all.sh e3c392ec) | Renaming nets in the .net after the fact: fragile. Removing names from yosys for all runs: would change the baseline flow |
+
+Open question that the rerun answers: does the layer pass (alone or with the budget) cut CP across all 14 designs on
+the VM, as it does locally? The softmax hop dump already shows the mechanism working: die changes go 5 -> 1.
+If it holds, next: decide which version becomes the h3d flow, then write the final report. If it doesn't, next: find
+out why the VM and local disagree, as was done for the free input crossing.
+
 ## Die-aware packing with a slack budget (2026-12-09)
 
 ### Why the critical paths zigzag
