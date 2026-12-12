@@ -456,6 +456,10 @@ otherwise I proposed and S agreed, or I went ahead under S's standing instructio
 | 11 | 12-10 | Fix the 10 failed layer-pass designs | VPR said `.blif and .net do not match`: LaZagna's per-run /tmp path ends up in block-RAM net names | With LP=1, yosys uses the fixed map-file paths. Rerun only the missing runs (queue_all.sh e3c392ec) | Renaming nets in the .net after the fact: fragile. Removing names from yosys for all runs: would change the baseline flow |
 | 12 | 12-11 | Rerun exited at once | My path check returned "false" as the last command of a shell function, and `set -e` stopped the queue silently | Check rewritten as `if ...; then STOP; fi`; reproduced the exit locally and checked the fix. queue_all.sh re-pinned | |
 | 13 | 12-11 | Full VM result (all 14 designs, 3 seeds) | | Layer pass: -2.0% (+-1.6) vs h3d_ak16r, the first crossing fix that holds on the VM. -6.5% vs stage1_ak16r, -5.2% vs stage1, -6.7% / WL -10% vs sb66. Budget + layer pass = layer pass (-0.2% +-1.9). Proposed: the layer pass alone becomes the h3d flow, and the budget is dropped as a packing rule | Budget as a packing rule: 0.0% alone and adds nothing on top of the pass on the VM |
+| 14 | 12-11 | Layer pass without the budget flag (`--tight 0`, local 3x3) | If the pass needs only the criticality file, the final flow needs no die_budget.patch | spmv 5.87 (same), softmax 7.87 (with flag 7.77), conv_layer_hls 15.37 (15.09): the flag helps a little. Kept: the pack run computes the flag with the budget's weights at 0, so packing is stock and only the flag is read | Dropping the flag: about 1-2% worse on 2 of 3 designs |
+| 15 | 12-11 | Head-to-head for the final report (S asked for "a clean head-to-head", same physical parameters; our design keeps its adder flow and layer pass) | Earlier comparisons with the split CLB mixed runs from different queues and VPR builds (split Dec 5, ours Dec 11) | queue_h2h.sh: all configs fresh in one queue on one binary, same grid, CW, delays, crossing, designs and seeds | Reusing old split/sb66 runs: different binary and date. Comparing only final vs split: can't tell what the block adds and what the flow adds |
+| 16 | 12-11 | Which configs | Separate the three sources of gain: block, adder flow, layer pass | h3d_ak16r_lp (final), h3d_ak16r (no pass), split_ak16r (split + our adder flow, S approved), split (as forked), sb66 (stock 3D). block = h3d_ak16r vs split_ak16r; pass = h3d_ak16r_lp vs h3d_ak16r; adder flow = split_ak16r vs split | Layer pass on the split CLB: the pass is written for h3d's two-half structure, and porting it needs a new netlist rewriter. Its gain is measured on h3d instead. stage1 configs: not asked for; older stage1 results stay in this file |
+| 17 | 12-11 | Split CLB + adder flow needs a carry chain | Ryu's split CLB had no carry links, so chained adders could not pack | Added the same chain as h3d: clb.cin -> FLE 0..9 (die 0) -> 137 ps crossing -> FLE 10..19 (die 1) -> clb.cout, 20 bits per cluster (yosys SEG=20 like h3d), carry pins on the tile like h3d. Local check: packs and routes (spmv 5.69 ns, softmax 8.03 ns seed 1, priced inputs) | A 10-bit chain per die: would give the split CLB shorter chains than ours, so the comparison would not be fair |
 
 Answered 2026-12-11 (row 13): yes for the layer pass (-2.0%, significant), no for the budget. Original open question: does the layer pass (alone or with the budget) cut CP across all 14 designs on
 the VM, as it does locally? The softmax hop dump already shows the mechanism working: die changes go 5 -> 1.
@@ -685,3 +689,35 @@ place+route lp.net; runs are named `_lp`. Paste: `sed -n '/comparison (paste fro
 - One dependency remains: the pass reads the budget's "tight" flag (the 4th column of the criticality file), which
   needs die_budget.patch. The pass without it (`--tight 0`, only the criticality file, which is in vtr-split.patch)
   has not been tested yet.
+
+## Head-to-head for the final report (queue_h2h.sh, started 2026-12-12)
+
+### Why
+For the final report S wants one direct comparison of our design against the split CLB it was forked from and the
+stock 3D fabric, with nothing borrowed from older runs (decision log rows 15-17).
+
+### Exact setup (identical for every config)
+- Binary: ~/LaZagna_split VPR = VTR 5abd3acaa + vtr-split.patch + die_budget.patch (built 2026-12-10 by queue_all.sh
+  `step1_vm.sh dieb`). The die-budget options are off in every run except h3d_ak16r_lp's pack step, which computes only
+  the budget flag (weights 0, packing unchanged). The queue prints the binary's md5sum, and vm_h2h.py checks that every
+  run reports the same VPR revision.
+- Flow: LaZagna main.py, OpenFPGA stopped right after VPR. 3D SB connectivity 66%, subset, repeated_interval, switch
+  3D_SB_switch, segment 3D_SB_connection. 100x100 grid per die, CW300. LaZagna update_arch_delay ratio 0.739 (base
+  L4_driver), the same for every config. Input-pin die crossing priced (VM template: ipin_inter_layer_cblock).
+- Crossing inside a 3D CLB (split and h3d): 137 ps (`XING=137`). h3d bundle 4 wires.
+- Designs: attention_layer, bwave_like.fixed.small, conv_layer, conv_layer_hls, dnnweaver, eltwise_layer,
+  reduction_layer, robot_rl, softmax, spmv, tpu_like.small.ws (ITD_quick) + bgm, stereovision2, mkDelayWorker32B (VTR).
+  Seeds 1, 2, 3. Paired comparisons (same design and seed), geomean ratio with a 95% interval.
+- Synthesis: stock LaZagna yosys.ys for split and sb66. For `_ak16r`: our adder flow k16r (adds >= 16 bits on the
+  carry chain, constant-operand adds in LUTs unless fed by a flip-flop), 20 adder bits per cluster for both split and h3d.
+
+### Configs
+| Run name | What | Answers |
+| --- | --- | --- |
+| h3d_ak16r_lp | our final design: 3D arithmetic CLB + k16r + layer pass | final vs everything |
+| h3d_ak16r | the same, no layer pass | pass gain (vs h3d_ak16r_lp) |
+| split_ak16r | split CLB + same adder flow + same 20-bit chain crossing dies | block gain (h3d_ak16r vs split_ak16r) |
+| split | split CLB as forked | final vs the starting point |
+| sb66 | stock LaZagna 3D | reference (Dec 5: split vs sb66 -1.0% CP / -10.7% WL) |
+
+Commit: queue_h2h.sh b9f6435a (pins 7678fe96). About 224 runs, ~26 h. Paste: `sed -n '/head-to-head (paste from here)/,$p' ~/clb3d/queue_h2h.log`.
