@@ -181,10 +181,24 @@ def clb_split(template, xing):
           <delay_constant max="{pin_ps:.4g}e-12" in_port="clb.I{L}" out_port="{sinks}"/>
           <delay_constant max="{fb_ps:.4g}e-12" in_port="{every}" out_port="{sinks}"/>
         </complete>''')
+    arith = 'name="cin"' in element(template, r'<pb_type name="fle" num_pb="10">')
+    carry, cports = "", ""
+    if arith:  # same chain as h3d: 10 bits per die, clb.cin -> die 0 FLEs -> (137 ps crossing) -> die 1 FLEs -> clb.cout
+        h = N_HALF
+        cports = '\n      <input name="cin" num_pins="1"/>\n      <output name="cout" num_pins="1"/>'
+        links = [("carry_link0", f"fle[{h - 2}:0].cout", f"fle[{h - 1}:1].cin", ""),
+                 ("carry_up", f"fle[{h - 1}:{h - 1}].cout", f"fle[{h}:{h}].cin", f' layer_crossing_delay="{xing}e-12"'),
+                 ("carry_link1", f"fle[{n - 2}:{h}].cout", f"fle[{n - 1}:{h + 1}].cin", ""),
+                 ("carry_in", "clb.cin", "fle[0:0].cin", ""),
+                 ("carry_out", f"fle[{n - 1}:{n - 1}].cout", "clb.cout", "")]
+        carry = "".join(f'''
+        <direct name="{nm}" input="{i}" output="{o}"{x}>
+          <pack_pattern name="chain" in_port="{i}" out_port="{o}"/>
+        </direct>''' for nm, i, o, x in links)
     return f'''<pb_type name="clb">
       <input name="I0" num_pins="{IN_HALF}" equivalent="full"/>
       <input name="I1" num_pins="{IN_HALF}" equivalent="full"/>
-      <output name="O" num_pins="{n}" equivalent="none"/>
+      <output name="O" num_pins="{n}" equivalent="none"/>{cports}
       <clock name="clk" num_pins="1"/>
       <!-- clb3d split: Ryu Tran's split CLB (20 FLEs, 10 per layer, local inputs) -->
       {fle_block(template, n, offsets)}
@@ -193,7 +207,7 @@ def clb_split(template, xing):
         {xbars[1]}
         <complete name="clks" input="clb.clk" output="fle[{n - 1}:0].clk">
         </complete>
-        <direct name="clbouts1" input="{every}" output="clb.O"/>
+        <direct name="clbouts1" input="{every}" output="clb.O"/>{carry}
       </interconnect>
     </pb_type>'''
 
@@ -553,6 +567,13 @@ def build(template, name, a):
     pb = element(xml, r'<pb_type name="clb">')
     if name == "split":
         new_tile, new_pb = clb_tile(True, True), clb_split(template, a.xing_ps)
+        if 'name="cin"' in new_pb.split('<pb_type name="fle"')[0]:   # arith: carry pins on the tile, as for h3d
+            new_tile = new_tile.replace('<clock name="clk" num_pins="1"/>\n        <fc',
+                                        '<input name="cin" num_pins="1"/>\n        <output name="cout" num_pins="1"/>\n'
+                                        '        <clock name="clk" num_pins="1"/>\n        <fc', 1)
+            new_tile = re.sub(r'(<loc side="bottom" pin_layer="0"[^>]*>[^<]*clb\.I0[^<]*)</loc>', r'\1 clb.cin</loc>', new_tile, count=1)
+            new_tile = re.sub(r'(<loc side="top" pin_layer="1"[^>]*>[^<]*clb\.O[^<]*)</loc>', r'\1 clb.cout</loc>', new_tile, count=1)
+            assert "clb.cin" in new_tile and "clb.cout" in new_tile, "carry pins not placed"
     else:
         in_reach = name in ("v1", "h1", "h0", "h1d", "v1p", "h1p", "h1e", "h3d")   # h3d2: inputs own die only
         out_reach = name in ("v1", "v2", "h1", "h0", "h1d", "v1p", "h1p", "h1e", "h3d", "h3d2")

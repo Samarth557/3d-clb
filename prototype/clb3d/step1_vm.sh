@@ -33,13 +33,15 @@
 #         LP=1         layer pass (needs the dieb build): pack once with the criticality file, re-assign
 #                      LUTs between the two dies of each h3d cluster (pair/h3d_layer_pass.py), then
 #                      place+route that netlist. Runs get _lp; the pack run is <name>_lpk, files in ~/clb3d/lp2/.
+#                      h3d archs only (other archs ignore LP).
+#         TAG=_hh      added to every run name, so a new comparison reruns everything instead of reusing old runs.
 #         bash step1_vm.sh report   # reprint the tables only
 set -e
 SRC=~/LaZagna
 S=~/LaZagna_split
 W=~/clb3d
 RAW=https://raw.githubusercontent.com/Samarth557/3d-clb/${REV:-clb3d}/prototype   # REV=<commit> skips GitHub's cache
-DIEB=${DIEB:-}; DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}; LP=${LP:-0}
+DIEB=${DIEB:-}; DESIGN=${DESIGN:-spmv}; DESIGNS=${DESIGNS:-$DESIGN}; SET=${SET:-ITD_quick}; CW=${CW:-300}; XING=${XING:-549}; ARCHS=${ARCHS:-sb66 split}; BUNDLES=${BUNDLES:-4}; SEEDS=${SEEDS:-1}; GRID=${GRID:-100}; INDIE=${INDIE:-0}; ARITH=${ARITH:-}; LP=${LP:-0}; TAG=${TAG:-}
 mkdir -p $W/logs
 
 fetch() {
@@ -111,7 +113,7 @@ arith_yosys() {  # arch -> add the adder-flow step to the copy's own yosys.ys (s
   Y=$S/task/designs/yosys.ys
   [ -f $Y.stock ] || cp $Y $Y.stock
   if [ -z "$ARITH" ]; then cp $Y.stock $Y; return; fi
-  seg=10; case $1 in h3d*|v1*|h1*) seg=20;; esac
+  seg=10; case $1 in h3d*|v1*|h1*|split*) seg=20;; esac
   python3 - $Y.stock $Y "$ARITH" $seg $W <<'EOF'
 import sys
 src, dst, arith, seg, w = sys.argv[1:]
@@ -243,8 +245,8 @@ check() {
         # LP=1: layer pass. Pack once (writes the packer's criticality file), move LUTs between the two
         # halves (= dies) of each 2-die cluster with h3d_layer_pass.py, then place+route that netlist.
         lp=""
-        if [ "$LP" = 1 ]; then
-          lp="_lp"; pk=${a}_${DESIGN}_cw$CW$sfx${db}_lpk$g; L=$W/lp2/$pk; mkdir -p $L
+        if [ "$LP" = 1 ] && [ "${a#h3d}" != "$a" ]; then   # the pass is written for h3d's two halves
+          lp="_lp"; pk=${a}_${DESIGN}_cw$CW$sfx${db}_lpk$g$TAG; L=$W/lp2/$pk; mkdir -p $L
           if [ ! -s $L/lp.net ]; then
             arith_yosys $a
             pv="$vo"; [ -z "$DIEB" ] && pv="$vo --pack_die_budget on --pack_die_soft_weight 0 --pack_die_hard_weight 0"  # same packing, budget flags only
@@ -259,7 +261,7 @@ check() {
         fi
         for seed in $SEEDS; do
           sd=""; [ "$seed" != 1 ] && sd="_s$seed"
-          name=${a}_${DESIGN}_cw$CW$sfx$db$lp$g$sd
+          name=${a}_${DESIGN}_cw$CW$sfx$db$lp$g$TAG$sd
           if grep -qsE "Circuit successfully routed|Circuit is unroutable|Routing failed|Failed to route" \
                $W/logs/$name/openfpgashell.log $W/logs/$name/vpr_stdout.log; then
             echo "=== $name already done, skipping"; continue
