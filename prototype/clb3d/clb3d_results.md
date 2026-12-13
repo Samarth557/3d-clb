@@ -460,6 +460,8 @@ otherwise I proposed and S agreed, or I went ahead under S's standing instructio
 | 15 | 12-11 | Head-to-head for the final report (S asked for "a clean head-to-head", same physical parameters; our design keeps its adder flow and layer pass) | Earlier comparisons with the split CLB mixed runs from different queues and VPR builds (split Dec 5, ours Dec 11) | queue_h2h.sh: all configs fresh in one queue on one binary, same grid, CW, delays, crossing, designs and seeds | Reusing old split/sb66 runs: different binary and date. Comparing only final vs split: can't tell what the block adds and what the flow adds |
 | 16 | 12-11 | Which configs | Separate the three sources of gain: block, adder flow, layer pass | h3d_ak16r_lp (final), h3d_ak16r (no pass), split_ak16r (split + our adder flow, S approved), split (as forked), sb66 (stock 3D). block = h3d_ak16r vs split_ak16r; pass = h3d_ak16r_lp vs h3d_ak16r; adder flow = split_ak16r vs split | Layer pass on the split CLB: the pass is written for h3d's two-half structure, and porting it needs a new netlist rewriter. Its gain is measured on h3d instead. stage1 configs: not asked for; older stage1 results stay in this file |
 | 17 | 12-11 | Split CLB + adder flow needs a carry chain | Ryu's split CLB had no carry links, so chained adders could not pack | Added the same chain as h3d: clb.cin -> FLE 0..9 (die 0) -> 137 ps crossing -> FLE 10..19 (die 1) -> clb.cout, 20 bits per cluster (yosys SEG=20 like h3d), carry pins on the tile like h3d. Local check: packs and routes (spmv 5.69 ns, softmax 8.03 ns seed 1, priced inputs) | A 10-bit chain per die: would give the split CLB shorter chains than ours, so the comparison would not be fair |
+| 18 | 12-13 | Head-to-head result, 183 of 210 runs | | Final vs split -2.8% (+-2.4, 11 designs), vs split + adders -2.2% (+-1.6, 9 designs), vs sb66 -6.7% / WL -10.0%. Block alone (h3d_ak16r vs split_ak16r) +1.1% (+-1.9): the gain over split comes from the layer pass (-2.0%). split vs sb66 -0.7% / -10.6% reproduces Dec 5 (-1.0 / -10.7). Runs on the same binary repeat earlier runs exactly (VPR is deterministic for a given seed) | |
+| 19 | 12-13 | 27 runs missing | Logs: `OSError: [Errno 28] No space left on device` for every missing run, so none failed to route | Cleared LaZagna temporary and cache folders, restarted the same queue (it skips finished runs). Report written meanwhile and updated when the rest arrives | Reporting the missing designs as split failures: that would be wrong |
 
 Answered 2026-12-11 (row 13): yes for the layer pass (-2.0%, significant), no for the budget. Original open question: does the layer pass (alone or with the budget) cut CP across all 14 designs on
 the VM, as it does locally? The softmax hop dump already shows the mechanism working: die changes go 5 -> 1.
@@ -721,3 +723,23 @@ stock 3D fabric, with nothing borrowed from older runs (decision log rows 15-17)
 | sb66 | stock LaZagna 3D | reference (Dec 5: split vs sb66 -1.0% CP / -10.7% WL) |
 
 Commit: queue_h2h.sh b9f6435a (pins 7678fe96). About 224 runs, ~26 h. Paste: `sed -n '/head-to-head (paste from here)/,$p' ~/clb3d/queue_h2h.log`.
+
+### Head-to-head result, first paste (2026-12-13; 183 of 210 runs)
+| Comparison | n | CP | WL |
+| --- | --- | --- | --- |
+| final (h3d_ak16r_lp) vs split as forked | 33 | -2.8% (+-2.4) | +2.0% |
+| final vs split + same adder flow | 27 | -2.2% (+-1.6) | +3.0% |
+| final vs sb66 | 42 | -6.7% (+-3.5) | -10.0% |
+| block only: h3d_ak16r vs split_ak16r | 27 | +1.1% (+-1.9) | +2.5% |
+| layer pass only: h3d_ak16r_lp vs h3d_ak16r | 39 | -2.0% (+-1.7) | +0.4% |
+| adder flow on split: split_ak16r vs split | 27 | +0.8% (+-2.2) | +0.6% |
+| split vs sb66 (Dec 5: -1.0% / -10.7%) | 33 | -0.7% (+-2.4) | -10.6% |
+
+- All configs report VPR revision v8.0.0-11965-g5abd3acaa-dirty (same binary).
+- The h3d and sb66 runs give exactly the same numbers as the queue_all / queue_stack runs: on one binary with the same
+  inputs and seed, VPR is deterministic. That also confirms that the die_budget build did not change runs with the budget off.
+- Missing: split dnnweaver/stereovision2/tpu_like, split_ak16r also bgm/conv_layer, h3d_ak16r dnnweaver. Every one is
+  `No space left on device` on the VM, not a flow failure. Being rerun.
+- Reading so far: under the same synthesis, the h3d block alone ties the split CLB on delay. Our design's delay gain
+  over the split CLB comes from the layer pass, and its gain over stock from the 3D CLB's wire saving plus the adder
+  flow plus the pass. The adder flow does nothing for the split CLB (+0.8%), but gave h3d -5.1% vs plain h3d (queue_regin).
