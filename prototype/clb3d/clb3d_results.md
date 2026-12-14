@@ -463,6 +463,7 @@ otherwise I proposed and S agreed, or I went ahead under S's standing instructio
 | 18 | 12-13 | Head-to-head result, 183 of 210 runs | | Final vs split -2.8% (+-2.4, 11 designs), vs split + adders -2.2% (+-1.6, 9 designs), vs sb66 -6.7% / WL -10.0%. Block alone (h3d_ak16r vs split_ak16r) +1.1% (+-1.9): the gain over split comes from the layer pass (-2.0%). split vs sb66 -0.7% / -10.6% reproduces Dec 5 (-1.0 / -10.7). Runs on the same binary repeat earlier runs exactly (VPR is deterministic for a given seed) | |
 | 19 | 12-13 | 27 runs missing | Logs: `OSError: [Errno 28] No space left on device` for every missing run, so none failed to route | Cleared LaZagna temporary and cache folders, restarted the same queue (it skips finished runs). Report written meanwhile and updated when the rest arrives | Reporting the missing designs as split failures: that would be wrong |
 | 20 | 12-13 | Final report written (Claude Doc https://claude.ai/artifact/AwWCoKTbKyhZ9GaVvWDeBK) from 183/210 runs | S: the report follows the head-to-head | Report states the split rows cover 9-11 designs until the rerun lands; it will be updated then | Waiting for the rerun before writing: the 27 runs change only the split rows |
+| 21 | 12-14 | Full head-to-head, all 210 runs (42 per config, one binary, md5 differs only by build timestamp) | The 27 disk-full runs finished after freeing space (21 GB free at the end) | Final vs split -6.1% (+-3.2), vs split + adders -1.8% (+-1.5), vs sb66 -6.7% (+-3.5) / WL -10.0%. Block alone +0.1% (tie), layer pass -2.0%, adder flow on split -4.3% (+-3.6). Report and this log updated | Keeping the 183-run reading ("adders do nothing on split"): the missing runs were exactly the designs where adders help most (dnnweaver, stereovision2, conv_layer) |
 
 Answered 2026-12-11 (row 13): yes for the layer pass (-2.0%, significant), no for the budget. Original open question: does the layer pass (alone or with the budget) cut CP across all 14 designs on
 the VM, as it does locally? The softmax hop dump already shows the mechanism working: die changes go 5 -> 1.
@@ -744,3 +745,47 @@ Commit: queue_h2h.sh b9f6435a (pins 7678fe96). About 224 runs, ~26 h. Paste: `se
 - Reading so far: under the same synthesis, the h3d block alone ties the split CLB on delay. Our design's delay gain
   over the split CLB comes from the layer pass, and its gain over stock from the 3D CLB's wire saving plus the adder
   flow plus the pass. The adder flow does nothing for the split CLB (+0.8%), but gave h3d -5.1% vs plain h3d (queue_regin).
+
+### Head-to-head result, full (2026-12-14; all 210 runs, 42 per config)
+The 27 runs lost to the full disk were rerun on a rebuilt binary of the same revision (only the build timestamp, and so
+the md5, differs; VPR is deterministic, so the rerun of a finished run would give the same numbers).
+
+| Comparison | n | CP | WL |
+| --- | --- | --- | --- |
+| final (h3d_ak16r_lp) vs split as forked | 42 | **-6.1% (+-3.2)** | +0.8% |
+| final vs split + same adder flow | 42 | **-1.8% (+-1.5)** | +2.3% |
+| final vs sb66 | 42 | **-6.7% (+-3.5)** | **-10.0%** |
+| block only: h3d_ak16r vs split_ak16r | 42 | +0.1% (+-1.6) | +1.9% |
+| layer pass only: h3d_ak16r_lp vs h3d_ak16r | 42 | -2.0% (+-1.6) | +0.4% |
+| adder flow on split: split_ak16r vs split | 42 | -4.3% (+-3.6) | -1.5% |
+| split vs sb66 (Dec 5: -1.0% / -10.7%) | 42 | -0.6% (+-2.0) | -10.7% |
+
+Per design, CP ns (geomean of 3 seeds):
+
+| design | sb66 | split | split_ak16r | h3d_ak16r | h3d_ak16r_lp |
+| --- | --- | --- | --- | --- | --- |
+| attention_layer | 10.300 | 10.480 | 10.707 | 10.806 | 10.854 |
+| bgm | 21.636 | 20.221 | 20.414 | 19.982 | 19.818 |
+| bwave_like.fixed.small | 10.456 | 10.147 | 10.166 | 10.384 | 10.039 |
+| conv_layer | 9.060 | 8.561 | 7.312 | 7.270 | 7.260 |
+| conv_layer_hls | 13.689 | 14.979 | 15.314 | 15.324 | 14.833 |
+| dnnweaver | 13.593 | 14.386 | 10.959 | 11.341 | 11.191 |
+| eltwise_layer | 6.759 | 6.946 | 7.240 | 7.845 | 7.192 |
+| mkDelayWorker32B | 9.339 | 8.221 | 9.161 | 8.886 | 8.477 |
+| reduction_layer | 7.474 | 7.678 | 7.077 | 7.214 | 6.719 |
+| robot_rl | 11.361 | 11.115 | 10.521 | 10.616 | 10.699 |
+| softmax | 7.356 | 7.898 | 7.831 | 7.587 | 7.852 |
+| spmv | 6.662 | 6.645 | 6.819 | 6.949 | 6.468 |
+| stereovision2 | 16.900 | 16.781 | 12.455 | 12.300 | 12.769 |
+| tpu_like.small.ws | 11.057 | 10.393 | 10.638 | 9.882 | 9.934 |
+
+Reading (replaces the 183-run reading above):
+- Where the gain comes from: the adder flow (-4.3% on split; big on dnnweaver -24, stereovision2 -26, conv_layer -15,
+  reduction -8; it hurts mkDelayWorker32B +11) plus the layer pass (-2.0%). Under the same synthesis the h3d block and
+  the split CLB tie on delay (+0.1%).
+- Why h3d still matters: the layer pass needs the h3d structure (two 10-FLE halves with a bundle and pins on both dies,
+  so a FLE can move between dies without breaking legality). The pass is what puts our design 1.8% ahead of split with
+  the same adders.
+- Versus stock 3D: -6.7% CP and -10.0% WL. Still slower than sb66 on softmax, eltwise, attention, conv_layer_hls
+  (+5 to +8%): these are the designs with paid die changes on the critical path and few long adds.
+- The 183-run reading "adders do nothing for split" was a sampling artefact: the missing runs were the adder-heavy designs.
